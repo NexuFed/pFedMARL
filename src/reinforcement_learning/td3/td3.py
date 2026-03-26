@@ -25,7 +25,7 @@ class TD3Module(DRLModule):
         **kwargs,
     ):
         super().__init__(*args, **kwargs)
-        self.save_hyperparameters(ignore=["env"])
+        self.save_hyperparameters(ignore=["envs"])
 
         # Initialize actor and critic networks
         self.actors, self.actor_explores, self.critics = make_maddpg_agents(

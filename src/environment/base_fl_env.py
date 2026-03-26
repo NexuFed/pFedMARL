@@ -3,20 +3,21 @@ import logging
 import torch
 from tensordict import TensorDict
 from torchrl.envs import ObservationNorm, RewardScaling
+from tqdm.auto import tqdm
 
 from federated_learning.client import Client
 from federated_learning.device import Device
 from federated_learning.server import Server
 
-from .base_env import BaseFLEnv
+from .base_env import BaseEnv
 
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.INFO)
+logger = logging.getLogger("environment." + __name__)
 
 
-class BaseFederatedEnv(BaseFLEnv):
+class BaseFederatedEnv(BaseEnv):
     def __init__(
         self,
+        train_after_agg: bool = False,
         **kwargs,
     ):
         super().__init__(**kwargs)
@@ -25,21 +26,23 @@ class BaseFederatedEnv(BaseFLEnv):
         self.action_shape["server"] = (self.num_clients,)
         self.layer_keys = None
 
+        self.train_after_agg = train_after_agg
+
         self._init()
 
     def _reset(self, tensordict: TensorDict | None = None, **kwargs) -> TensorDict:
         # Reset the server and clients.
         return super()._reset(tensordict, **kwargs)
 
-    def _server_agg(self, device, action):
+    def _server_agg(self, device: Server, action):
         device.aggregate(
             target=device.W,
-            sources=[client.dW for client in self.clients],
+            sources=[client.dW_value() for client in self.clients],
             source_weights=action,
             is_gradient_update=True,
         )
 
-    def _client_agg(self, device: Device, action, global_update):
+    def _client_agg(self, device: Client, action, global_update):
         device.W = device.add_model_update(
             global_update, target=device.W, weight=action
         )
@@ -49,6 +52,8 @@ class BaseFederatedEnv(BaseFLEnv):
 
     def _device_aggregate(self, device: Device, action: TensorDict):
         if isinstance(device, Server):
+            if self.current_validation != 0:
+                device.load_model(self.global_update_old)
             device.sync_W_to_active()
             self.global_update_old = device.save_old_model()
             self._server_agg(device, action)
@@ -74,11 +79,36 @@ class BaseFederatedEnv(BaseFLEnv):
         result_after_agg: dict,
         result_after_train: dict,
         failed: bool = False,
+        version: int = 3,
     ):
-        reward = torch.tensor(-1 * result_after_agg[0]["val/loss"])
-        reward = torch.tensor(
-            result_before_agg[0]["val/loss"] - result_after_agg[0]["val/loss"]
-        )
+        if version == 0:
+            reward = torch.tensor(-1 * result_after_agg[0]["val/loss"])
+            reward = torch.tensor(
+                result_before_agg[0]["val/loss"] - result_after_agg[0]["val/loss"]
+            )
+        elif version == 1:
+            # Percentage gain
+            reward = torch.tensor(
+                (result_before_agg[0]["val/loss"] - result_after_agg[0]["val/loss"])
+                / result_before_agg[0]["val/loss"]
+                if result_before_agg[0]["val/loss"] != 0
+                else 0
+            )
+            reward = reward.clamp(min=-1.0, max=1.0)
+        elif version == 2:
+            # Log improvement
+            reward = torch.log(
+                torch.tensor(result_before_agg[0]["val/loss"])
+                + torch.finfo(torch.float32).eps
+            ) - torch.log(
+                torch.tensor(result_after_agg[0]["val/loss"])
+                + torch.finfo(torch.float32).eps
+            )
+        elif version == 3:
+            reward = torch.log(
+                torch.tensor(1 / result_after_agg[0]["val/loss"])
+                + torch.finfo(torch.float32).eps
+            )
 
         return reward
 
@@ -86,8 +116,8 @@ class BaseFederatedEnv(BaseFLEnv):
         failed = False
         if torch.tensor(result_after_agg[0]["val/loss"]).isnan():
             logger.warning(f"Loss is NaN for {group_name} {dev_idx}")
-            torch.nn.utils.get_total_norm(self.global_update.values())
-            torch.nn.utils.get_total_norm(device.dW.values())
+            # torch.nn.utils.get_total_norm(self.global_update.values())
+            # torch.nn.utils.get_total_norm(device.dW.values())
             # device.load_model(self.global_model)
             device.load_old_model()
             # result_after_agg = device.validate()
@@ -98,26 +128,40 @@ class BaseFederatedEnv(BaseFLEnv):
             failed = True
         return failed, result_after_agg
 
-    def _step(self, tensordict: TensorDict) -> TensorDict:
-        step_td = TensorDict()
+    def _train(self, results) -> dict:
+        for group_name, group in self.devices.items():
+            for dev_idx, device in tqdm(
+                enumerate(group), desc=f"Training {group_name}", total=len(group)
+            ):
+                if isinstance(device, Client):
+                    if self.current_validation == 0:
+                        result_after_train = device.fit(
+                            fl_mode=True
+                        )  # This causes the gradient stacking error
+                else:
+                    if self.current_validation < self.validations_per_round:
+                        self.current_validation += 1
+                    else:
+                        self.current_validation = 0
 
-        self.layer_keys = (
-            [k for k, p in self.servers[0].model.named_parameters() if p.requires_grad]
-            if self.layer_keys is None
-            else self.layer_keys
-        )
+                    result_after_train = 0
 
+                results[group_name][dev_idx]["training"] = result_after_train
+
+        return results
+
+    def _aggregate(self, tensordict: TensorDict, results: dict) -> dict:
         for group_name, group in self.devices.items():
             actions = (
                 tensordict[group_name]["action"]
                 if group_name in self.group_map
                 else torch.ones(len(group))
             )
-            rewards = []
-            failed = False
 
             # Collect state before (model, loss)
-            for dev_idx, device in enumerate(group):
+            for dev_idx, device in tqdm(
+                enumerate(group), desc=f"Validating {group_name}", total=len(group)
+            ):
                 action = actions[dev_idx]
 
                 # check if any action is nan
@@ -135,17 +179,51 @@ class BaseFederatedEnv(BaseFLEnv):
                     device, group_name, dev_idx, result_after_agg
                 )
 
-                # Train the models
-                if hasattr(device, "fit"):
-                    device.fit()  # This causes the gradient stacking error
+                results[group_name][dev_idx]["before"] = result_before_agg
+                results[group_name][dev_idx]["after"] = result_after_agg
+                results[group_name][dev_idx]["failed"] = failed
 
-                result_after_train = device.validate()
+        return results
 
+    def _step(self, tensordict: TensorDict) -> TensorDict:
+        step_td = TensorDict()
+        results = {
+            group_name: {
+                dev_idx: {
+                    "before": None,
+                    "after": None,
+                    "training": None,
+                    "failed": False,
+                }
+                for dev_idx in range(len(group))
+            }
+            for group_name, group in self.devices.items()
+        }
+
+        self.layer_keys = (
+            [k for k, p in self.servers[0].model.named_parameters() if p.requires_grad]
+            if self.layer_keys is None
+            else self.layer_keys
+        )
+
+        if not self.train_after_agg:
+            results = self._train(results)
+
+        results = self._aggregate(tensordict, results)
+
+        if self.train_after_agg:
+            results = self._train(results)
+
+        for group_name, group in self.devices.items():
+            # Collect state before (model, loss)
+            rewards = []
+
+            for dev_idx, device in enumerate(group):
                 reward = self._get_reward(
-                    result_before_agg,
-                    result_after_agg,
-                    result_after_train,
-                    failed=failed,
+                    results[group_name][dev_idx]["before"],
+                    results[group_name][dev_idx]["after"],
+                    results[group_name][dev_idx]["training"],
+                    failed=results[group_name][dev_idx]["failed"],
                 )
 
                 if reward.isnan():
@@ -166,9 +244,14 @@ class BaseFederatedEnv(BaseFLEnv):
             )
 
         # Get new state
+        step_td = self._new_state(step_td)
+
+        return step_td
+
+    def _new_state(self, reward_td: TensorDict) -> TensorDict:
         self.state = self._get_state()
 
-        step_td.update(self.state)
+        reward_td.update(self.state)
 
         # Check if done
         self.current_step += 1
@@ -176,11 +259,11 @@ class BaseFederatedEnv(BaseFLEnv):
         if done:
             logger.info(f"Step {self.current_step} - Done")
 
-        step_td.update(self.get_done_td(done))
+        reward_td.update(self.get_done_td(done))
 
-        return step_td
+        return reward_td
 
-    def _get_device_observation(self, device: Device) -> TensorDict:
+    def _get_device_observation(self, device: Device, normalize=False) -> TensorDict:
         client_state = TensorDict()
 
         client_losses = torch.stack(
@@ -188,47 +271,76 @@ class BaseFederatedEnv(BaseFLEnv):
         ).mean()
 
         if isinstance(device, Client):
+            # client_state["device_type"] = 0
             # Cosine similarity between client and server model updates
+            # L2 norm between client and server model updates
             client_state["similarities"] = [
                 server.get_similarity_and_norm(
-                    source_dict=device.dW,
+                    source_dict=device.dW_value(),
                     target_dict=server.dW,
                     layer_keys=self.layer_keys,
                 )[0].mean()
                 for server in self.servers
             ]
-            # L2 norm between client and server model updates
             client_state["norms"] = [
                 server.get_similarity_and_norm(
-                    source_dict=device.W,
+                    source_dict=device.W_value(),
                     target_dict=server.W,
                     layer_keys=self.layer_keys,
                 )[1].mean()
                 for server in self.servers
             ]
-            client_state["loss_local"] = device.validate()[0]["val/loss"]
-            client_state["loss_global"] = torch.tensor(
-                [server.validate()[0]["val/loss"] for server in self.servers]
+            local_results = device.validate()[0]
+            global_results = [
+                server.validate(data_module=device.data_module)[0]
+                for server in self.servers
+            ]
+
+            client_state["loss_local_recon"] = local_results["val/loss_recon"]
+            client_state["loss_global_recon"] = torch.tensor(
+                [res["val/loss_recon"] for res in global_results]
+            ).mean()
+
+            client_state["acc_local_classification"] = local_results["val/acc_machine"]
+            client_state["acc_global_classification"] = torch.tensor(
+                [res["val/acc_machine"] for res in global_results]
             ).mean()
 
         elif isinstance(device, Server):
+            # client_state["device_type"] = 1
             # Validation loss of clients
-            client_state["losses"] = [
-                client.validation_loss_after_training for client in self.clients
+            client_state["losses_recon"] = [
+                client.metrics[0]["val/loss_recon"]
+                if "val/loss_recon" in client.metrics[0]
+                else torch.tensor(0)
+                for client in self.clients
             ]
+            client_state["acc_classification"] = [
+                client.metrics[0]["val/acc_machine"]
+                if "val/acc_machine" in client.metrics[0]
+                else torch.tensor(0)
+                for client in self.clients
+            ]
+            if normalize:
+                # Softmax of the validation losses
+                client_state["losses"] = torch.functional.F.softmax(
+                    client_state["losses"], dim=0
+                )
             # Cosine similarity between client and server model updates
             client_state["similarities"] = [
                 device.get_similarity_and_norm(
-                    source_dict=client.dW,
+                    source_dict=client.dW_value(),
                     target_dict=device.dW,
                     layer_keys=self.layer_keys,
                 )[0].mean()
                 for client in self.clients
             ]
+            # L2 norm of the client update.
+            pass
             # L2 norm between client and server models
             client_state["norms"] = [
                 device.get_similarity_and_norm(
-                    source_dict=client.W,
+                    source_dict=client.W_value(),
                     target_dict=device.W,
                     layer_keys=self.layer_keys,
                 )[1].mean()
@@ -238,6 +350,11 @@ class BaseFederatedEnv(BaseFLEnv):
             client_state["batches"] = [
                 len(client.data_module.train_dataloader()) for client in self.clients
             ]
+
+        client_state["step"] = torch.tensor(self.current_step, dtype=torch.float32)
+
+        if normalize:
+            raise NotImplementedError
 
         # Flatten client state into single vector
         client_state_flat = torch.cat(

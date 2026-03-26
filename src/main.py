@@ -1,12 +1,18 @@
 # %% Import
+import logging.config
 from pathlib import Path
+from typing import Optional
 
 import typer
 from typing_extensions import Annotated
 
 from config.config_model import write_example_config
-from scripts.rl import rl_train
-from utils.logger import print_stats
+from scripts.rl import env_train
+from utils.logger import LOGGING, print_stats
+
+logging.config.dictConfig(LOGGING)
+
+logger = logging.getLogger("main." + __name__)
 
 app = typer.Typer()
 
@@ -22,14 +28,22 @@ def create_example_config(
 
 
 # %% Define main
-@app.command(name="train", help="Train the RL aggregator using the configuration file")
-def run_rl(
+@app.command(
+    name="env",
+    help="Train the Environment with aggregator using the configuration file",
+)
+def run_env(
     config_path: Annotated[
         Path, typer.Argument(help="Path to the configuration yaml file")
     ],
+    override: Annotated[
+        Optional[list[str]],
+        typer.Option(help="Nested field overrides (key.path=value)"),
+    ] = None,
 ):
-    rl_train(
+    env_train(
         config_path=config_path,
+        override=override,
     )
 
 
@@ -41,3 +55,5 @@ if __name__ == "__main__":
 
     print_stats()
     app()
+
+    logger.info("Finished successfully.")

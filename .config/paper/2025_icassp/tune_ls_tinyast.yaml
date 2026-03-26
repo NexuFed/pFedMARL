@@ -1,0 +1,608 @@
+addons:
+  algorithms: []
+callback:
+  async_logging: false
+  save_model: false
+config_path: null
+data:
+  data_loader_settings:
+    num_workers: -1
+    prefetch_factor: null
+    prepare_data_per_node: false
+  datasets:
+  - dataset_class: DCASEMultiDataset
+    dataset_params:
+      auto_download: true
+      machines:
+      - data_type: dev
+        name: ToyCar
+        sections:
+        - 0
+        year: 2023
+      - data_type: dev
+        name: ToyTrain
+        sections:
+        - 0
+        year: 2023
+      - data_type: dev
+        name: bearing
+        sections:
+        - 0
+        year: 2023
+      - data_type: dev
+        name: fan
+        sections:
+        - 0
+        year: 2023
+      - data_type: dev
+        name: gearbox
+        sections:
+        - 0
+        year: 2023
+      - data_type: dev
+        name: slider
+        sections:
+        - 0
+        year: 2023
+      # - data_type: dev
+      #   name: valve
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: ToyDrone
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: ToyNscale
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: ToyTank
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: Vacuum
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: bandsaw
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: grinder
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: shaker
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: 3DPrinter
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: AirCompressor
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: Scanner
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: ToyCircuit
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: HoveringDrone
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: HairDryer
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: ToothBrush
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: RoboticArm
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: BrushlessMotor
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: ToyRCCar
+      #   sections:
+      #   - 0
+      #   year: 2025
+      # - data_type: eval
+      #   name: ToyPet
+      #   sections:
+      #   - 0
+      #   year: 2025
+      # - data_type: eval
+      #   name: HomeCamera
+      #   sections:
+      #   - 0
+      #   year: 2025
+      # - data_type: eval
+      #   name: AutoTrash
+      #   sections:
+      #   - 0
+      #   year: 2025
+      # - data_type: eval
+      #   name: Polisher
+      #   sections:
+      #   - 0
+      #   year: 2025
+      # - data_type: eval
+      #   name: ScrewFeeder
+      #   sections:
+      #   - 0
+      #   year: 2025
+      # - data_type: eval
+      #   name: BandSealer
+      #   sections:
+      #   - 0
+      #   year: 2025
+      # - data_type: eval
+      #   name: CoffeeGrinder
+      #   sections:
+      #   - 0
+      #   year: 2025
+      root_dir: /mnt/data/DCASET2
+      task: T2
+      train: true
+    split_type: fit
+    max_samples: 500
+  - dataset_class: DCASEMultiDataset
+    dataset_params:
+      auto_download: true
+      machines:
+      - data_type: dev
+        name: ToyCar
+        sections:
+        - 0
+        year: 2023
+      - data_type: dev
+        name: ToyTrain
+        sections:
+        - 0
+        year: 2023
+      - data_type: dev
+        name: bearing
+        sections:
+        - 0
+        year: 2023
+      - data_type: dev
+        name: fan
+        sections:
+        - 0
+        year: 2023
+      - data_type: dev
+        name: gearbox
+        sections:
+        - 0
+        year: 2023
+      - data_type: dev
+        name: slider
+        sections:
+        - 0
+        year: 2023
+      # - data_type: dev
+      #   name: valve
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: ToyDrone
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: ToyNscale
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: ToyTank
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: Vacuum
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: bandsaw
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: grinder
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: shaker
+      #   sections:
+      #   - 0
+      #   year: 2023
+      # - data_type: eval
+      #   name: 3DPrinter
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: AirCompressor
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: Scanner
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: ToyCircuit
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: HoveringDrone
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: HairDryer
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: ToothBrush
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: RoboticArm
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: BrushlessMotor
+      #   sections:
+      #   - 0
+      #   year: 2024
+      # - data_type: eval
+      #   name: ToyRCCar
+      #   sections:
+      #   - 0
+      #   year: 2025
+      # - data_type: eval
+      #   name: ToyPet
+      #   sections:
+      #   - 0
+      #   year: 2025
+      # - data_type: eval
+      #   name: HomeCamera
+      #   sections:
+      #   - 0
+      #   year: 2025
+      # - data_type: eval
+      #   name: AutoTrash
+      #   sections:
+      #   - 0
+      #   year: 2025
+      # - data_type: eval
+      #   name: Polisher
+      #   sections:
+      #   - 0
+      #   year: 2025
+      # - data_type: eval
+      #   name: ScrewFeeder
+      #   sections:
+      #   - 0
+      #   year: 2025
+      # - data_type: eval
+      #   name: BandSealer
+      #   sections:
+      #   - 0
+      #   year: 2025
+      # - data_type: eval
+      #   name: CoffeeGrinder
+      #   sections:
+      #   - 0
+      #   year: 2025
+      root_dir: /mnt/data/DCASET2
+      task: T2
+      train: false
+    split_type: test
+    max_samples: 50
+  preprocessor:
+    allow_vram: true
+    file_key: file
+    output_format: tensordict
+    overwrite: true
+    save_dir: /mnt/data/PreProcessed
+    skip: false
+    use_preprocessing: false
+  super_dataset:
+    create_dataset: false
+    label_names:
+    - machine
+    - target
+    - anomaly
+    merge_labels:
+      anomaly:
+        columns:
+        - y_true
+        logits: false
+      class:
+        columns:
+        - machine
+        logits: false
+  weights_classes: null
+device:
+  enable_model_summary: true
+  fast: false
+  verbose: false
+  progress_bar: false
+feature:
+  audio_params:
+    audio_slice_length: null
+    mono: true
+    target_audio_length: 5
+    target_sr: 16000
+    use_dali: true
+  augmentation:
+    frequency:
+      fmax: 8000.0
+      fmin: 0.0
+      use: false
+    label_index: null
+    percentage: 0.0
+    time:
+      noise_level: 0.05
+      pitch_shift: 0.05
+      time_stretch: 0.05
+      use: false
+  channel: 1
+  fmax: 8000.0
+  fmin: 0.0
+  frame_hop_length: 0.1
+  frame_win_length: 5.0
+  hop_length: 512
+  mel_scale: slaney
+  n_fft: 1024
+  n_frames: 5
+  n_mels: 128
+  power: 2.0
+  sr: 16000
+  win_length: null
+fl:
+  client_key: machine
+  cluster_skew: false
+  max_rounds: 100
+  multiple_datasets: false
+  num_clients: 5
+  uneven_distribution: 2.0
+  use_gradients: false
+  adversarial:
+    num_adversaries: 1
+    adversary_strength: 0.2
+    adversary_type: weight_update # weight_update, feature_noise
+logger:
+  dagshub_owner: ''
+  dagshub_repo: ''
+  dagshub_token: ''
+  dagshub_use: false
+  dvc_dir: /mnt/nvme_nfs/log_debug/dvc
+  dvc_use: false
+  log_dir: /mnt/nvme_nfs/log_debug/logging
+  experiment_name: Debug
+  run_name: debug
+  mlflow_log_model: false
+  mlflow_uri: file:///mnt/nvme_nfs/log_debug/mlflow
+  mlflow_use: false
+  model_dir: /mnt/nvme_nfs/log_debug/models
+  optuna_store: /mnt/nvme_nfs/log_debug/optuna/optuna.log
+  study_name: fl_maddpg_mse_study
+  tensorboard_dir: /mnt/nvme_nfs/log_debug/tensorboard
+  tensorboard_use: true
+network:
+  checkpoint_dir: null
+  heads:
+    classifiers:
+    - label_index: 0
+      label_name: machine
+      loss_weight: 2.0
+      multi_label: false
+      num_classes: 31
+  # network_class: AEModel
+  # network_params:
+  #   backbone_checkpoint: null
+  #   batch_size: 32
+  #   lr: 0.001
+  #   module_params:
+  #     block_size: 128
+  #     fc_units: 256
+  #     latent_dim: 64
+  network_class: ASTModel
+  network_params:
+    backbone_checkpoint: null
+    batch_size: 32
+    lr: 0.001
+    min_lr: 1e-06
+    module_params:
+      decoder_embed_dim: 16
+      encoder_embed_dim: 16
+      mask_ratio: 0.75
+      mask_type: patch
+      n_layers_decoder: 2
+      n_layers_encoder: 2
+      patch_size: 8
+      patch_stride: null
+    norm_pix_loss: false
+    plot_reconstruction: true
+    use_mask_loss: false
+    warmup_epochs: 5
+    weight_decay: 0.05
+rl:
+  algorithm_config:
+    perform_test: false
+    agent_config:
+      annealing_num_steps: 80
+      centralized_critic: false
+      centralized_policy: false
+      depth_critic: 2
+      depth_policy: 2
+      end_value: 0.05
+      init_value: 0.40
+      mean: 0.0
+      std: 1.0
+      noise_type: AdditiveGaussian
+      num_cells_critic: 256
+      num_cells_policy: 256
+      share_parameters_critic: false
+      share_parameters_policy: false
+      dropout_policy: 0.0
+      dropout_critic: 0.0
+      activation_class_policy: torch.nn.Tanh
+      last_activation_policy: torch.nn.Identity
+      activation_class_critic: torch.nn.ELU
+    batch_size: 8
+    buffer_config:
+      alpha: 0.7
+      beta: 0.5
+      device: cpu
+      memory_size: 100000
+      prb: true
+      prefetch: 0
+      train_batch_size: 8
+    collections_per_call: 1
+    collector_config:
+      device: cpu
+      env_device: cpu
+      frames_per_batch: 1
+      init_random_frames: 0
+      max_frames_per_traj: null
+      policy_device: cpu
+      storing_device: cpu
+      total_frames: -1
+    initial_collect_steps: 32 # 40
+    loss_config:
+      actor_lr: 0.01
+      actor_weight_decay: 1e-5
+      critic_lr: 0.0001
+      critic_weight_decay: 1e-3
+      gamma: 0.80
+      lmbda: 0.35
+      polyak_tau: 0.01 # 0.7 # 0.002
+    max_grad_norm: 10.0
+    perform_validation: false
+    policy_update_delay: 4
+    test_freq: 150
+    train_freq: 1.0
+    hp_metric_name: client_local_loss_mean
+  algorithm_name: td3
+  callback_config:
+    async_logging: false
+    save_model: false
+  environment_config:
+    batch_size: null
+    device: cpu
+    enable_checks: false
+    fast: true
+    verbose: false
+    max_clients: null
+    max_global_steps: 0
+    max_servers: 1
+    norm_obs_reward: false
+    test_period: 2
+    ditto_manual: true
+    ditto_lambda: null
+    validations_per_round: 0
+  environment_name: maddpg_global_local
+  logger_config:
+    dagshub_owner: ''
+    dagshub_repo: ''
+    dagshub_token: ''
+    dagshub_use: false
+    dvc_dir: /mnt/nvme_nfs/log_debug/dvc
+    dvc_use: false
+    log_dir: /mnt/nvme_nfs/log_debug/logging
+    experiment_name: Debug
+    run_name: debug-rl
+    mlflow_log_model: false
+    mlflow_uri: file:///mnt/nvme_nfs/log_debug/mlflow
+    mlflow_use: false
+    model_dir: /mnt/nvme_nfs/log_debug/models
+    optuna_store: /mnt/nvme_nfs/log_debug/optuna/optuna.log
+    study_name: fl_td3_maddpg_mse_v3
+    tensorboard_dir: /mnt/nvme_nfs/log_debug/tensorboard
+    tensorboard_use: true
+  trainer_config:
+    accelerator: auto
+    benchmark: null
+    deterministic: false
+    devices: 1
+    enable_checkpointing: false
+    enable_progress_bar: true
+    fast_dev_run: false
+    log_every_n_steps: 1
+    max_epochs: -1
+    num_nodes: 1
+    precision: 32
+    profiler: null
+    reload_dataloaders_every_n_epochs: 1
+    limit_train_batches: 64
+seed: 42
+trainer:
+  accelerator: auto
+  benchmark: null
+  deterministic: false
+  devices: 1
+  enable_checkpointing: false
+  enable_progress_bar: true
+  fast_dev_run: false
+  log_every_n_steps: 2
+  max_epochs: 1
+  num_nodes: 1
+  precision: 32
+  profiler: null
+  reload_dataloaders_every_n_epochs: 0
+tune:
+  prune: False
+  n_jobs: 1
+  n_trials: 500
+  multi_objective:
+  - minimize
+  - minimize
+  - minimize
+  # - maximize
+  # - minimize
+  trial_metric:
+  - server_global_loss_mean
+  - client_local_loss_mean
+  - client_global_loss_mean
+  callback_metric: val/loss

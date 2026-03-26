@@ -1,3 +1,11 @@
+# https://pytorch.org/rl/stable/tutorials/coding_ppo.html
+# https://pytorch.org/rl/stable/tutorials/multiagent_competitive_ddpg.html
+# https://pytorch.org/rl/stable/tutorials/coding_ddpg.html
+# https://github.com/XuehaiPan/torchrl/blob/main/examples/ddpg/ddpg.py
+# https://github.com/XuehaiPan/torchrl/blob/main/examples/td3/td3.py
+
+# Hooks https://lightning.ai/docs/pytorch/stable/common/lightning_module.html#hooks
+
 import copy
 import logging
 
@@ -7,8 +15,9 @@ import torch
 import tqdm
 from lightning.pytorch.utilities import grad_norm
 from torchrl.data.replay_buffers import TensorDictReplayBuffer
+from torchrl.envs import AsyncEnvPool, EnvBase
 
-from environment.base_env import BaseFLEnv
+from environment.base_env import BaseEnv
 from utils.logger import flatten_dict
 
 from .storage import ReplayBufferDataset, append_replay_buffer, make_collector
@@ -20,7 +29,7 @@ logging.getLogger("lightning").setLevel(logging.ERROR)
 class DRLModule(L.LightningModule):
     def __init__(
         self,
-        env: BaseFLEnv,
+        envs: BaseEnv | AsyncEnvPool,
         batch_size: int = 64,
         train_freq: float = 1,
         collections_per_call: int = 1,
@@ -30,13 +39,18 @@ class DRLModule(L.LightningModule):
         policy_update_delay: int = 0,
         buffer_config: dict = {},
         perform_validation: bool = False,
+        perform_test: bool = False,
+        reset_env_after_init_collection: bool = False,
+        hp_metric_name: str = "val/loss",
     ):
         super().__init__()
-        self.save_hyperparameters(ignore=["env"])
+        self.save_hyperparameters(ignore=["envs"])
 
-        self.env = env
+        self.envs = envs
+        self.env = self.envs if isinstance(self.envs, EnvBase) else self.envs.envs[0]
         self.batch_size = batch_size
         self.max_grad_norm = max_grad_norm
+        self.hp_metric_name = hp_metric_name
 
         self.train_freq = train_freq
         self.collections_per_call = collections_per_call
@@ -44,8 +58,10 @@ class DRLModule(L.LightningModule):
         self.test_freq = test_freq
         self.policy_update_delay = policy_update_delay
         self.prb = buffer_config.get("prb", False)
+        self.reset_env_after_init_collection = reset_env_after_init_collection
 
         self.perform_validation = perform_validation
+        self.perform_test = perform_test
         self.train_group_map = copy.deepcopy(self.env.group_map)
 
         self.automatic_optimization = False
@@ -59,6 +75,9 @@ class DRLModule(L.LightningModule):
         self.collector = None
         self.replay_buffers: dict[str, TensorDictReplayBuffer] = {}
 
+        # TODO: Create train and eval env to use validation
+        # https://github.com/XuehaiPan/torchrl/blob/6d030c9ec1db72c252a23dff04dcad2a553678d2/examples/td3/td3.py#L335C9-L340C14
+
     def on_fit_start(self):
         if hasattr(self.env, "plot_class_distribution"):
             fig = self.env.plot_class_distribution()
@@ -66,6 +85,7 @@ class DRLModule(L.LightningModule):
                 "class_distribution", fig, self.global_step
             )
 
+        # TODO: Would like to not recreate the collector and replay buffers
         self.collector = make_collector(
             self.env,
             self.actor_explores,
@@ -82,6 +102,10 @@ class DRLModule(L.LightningModule):
         )
         while len(self.replay_buffers[first_group]) < self.initial_collect_steps:
             batch = next(iter(self.collector))
+
+            if self.perform_test:
+                self.log_test(verbose=False)
+
             append_replay_buffer(
                 batch,
                 self.train_group_map.keys(),
@@ -89,15 +113,21 @@ class DRLModule(L.LightningModule):
                 self.actor_explores,
             )
             group = list(self.env.group_map.keys())[0]  # "server"
+
+            if hasattr(self.env, "log_observation"):
+                self.env.log_observation(batch)
+
             pbar.set_postfix(reward=batch["next"][group]["reward"].mean().item())
             pbar.update(1)
 
-        self.env.reset()
+        if self.reset_env_after_init_collection:
+            self.env.reset()
 
     def on_train_epoch_start(self):
         self.collector.update_policy_weights_()
 
-        self.log_test(verbose=False)
+        if self.perform_test:
+            self.log_test(verbose=False)
 
         # Run the collector every `train_freq` batches.
         if self.global_step % self.train_freq == 0:
@@ -115,6 +145,8 @@ class DRLModule(L.LightningModule):
                     self.replay_buffers,
                     self.actor_explores,
                 )
+                if hasattr(self.env, "log_observation"):
+                    self.env.log_observation(batch)
 
                 for group in self.env.group_map.keys():
                     if batch["next"][group]["reward"].isnan().any():
@@ -155,7 +187,9 @@ class DRLModule(L.LightningModule):
     def log_environment(self, group_data, group):
         if not hasattr(self.env, "get_observation_dict"):
             return None
-        observation = self.env.get_observation_dict(group_data, group, prefix="train/")
+        observation = self.env.get_observation_dict(
+            group_data, group, prefix="observation/"
+        )
         self.log_dict(observation, prog_bar=False)
         pass
 
@@ -167,6 +201,8 @@ class DRLModule(L.LightningModule):
 
         self.log_results_dict(results, prefix="test/")
         self.log_results_dict(results_fine, prefix="fine/")
+        self.log_hparams(results, hp_metric_name=self.hp_metric_name)
+        self.env.save_hp_metric(results)
 
         return results
 
@@ -251,6 +287,8 @@ class DRLModule(L.LightningModule):
         return None
 
     def train_dataloader(self):
+        # Note: Setting batch_size=None because our dataset already yields batches.
+        # The ReplayBuffer cannot be pickled, so we need to set num_workers=0.
         return {
             name: torch.utils.data.DataLoader(
                 ReplayBufferDataset(replay_buffer, self.batch_size),

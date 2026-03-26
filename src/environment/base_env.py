@@ -1,28 +1,26 @@
 import logging
+import random
 from abc import abstractmethod
 from pathlib import Path
 
 import lightning as L
 import torch
-from tensordict import TensorDict, TensorDictBase
+from tensordict import TensorDict, TensorDictBase, set_list_to_stack
 from torchrl.data import Bounded, Categorical, Composite, Unbounded, UnboundedContinuous
 from torchrl.envs import (
     EnvBase,  # base class for custom environments
     check_env_specs,
 )
 from torchrl.envs.transforms import InitTracker
+from tqdm.auto import tqdm
 
-from config.config_model import Config, parse_config
 from federated_learning.client import Client
 from federated_learning.data_creator import DataCreator
 from federated_learning.device import Device
 from federated_learning.server import Server
+from config.config_model import Config, parse_config
 
-# Set the logging level to ERROR to suppress lower-level logs
-logging.getLogger("lightning.pytorch").setLevel(logging.ERROR)
-L.__version__
-
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("environment." + __name__)
 logger.setLevel(logging.INFO)
 
 
@@ -41,7 +39,7 @@ def make_composite_from_td(td):
     )
 
 
-class BaseFLEnv(EnvBase):
+class BaseEnv(EnvBase):
     def __init__(
         self,
         config_path: str | Path | None = None,
@@ -51,13 +49,63 @@ class BaseFLEnv(EnvBase):
         max_clients: int | None = None,
         max_servers: int = 1,
         max_global_steps: int = 0,
-        fast: bool = True,
+        validations_per_round: int = 0,
+        test_period: int = 1,
+        **kwargs,
     ):
         super().__init__(device=device, batch_size=batch_size)
         if config is None and config_path is None:
             config = parse_config(config_path)
         elif config is None and config_path is None:
             raise ValueError("Either config or config_path must be provided.")
+
+        set_list_to_stack(
+            True
+        ).set()  # Avoid warning when appending list with tensordicts which converts to stack automatically
+
+        self.validations_per_round = validations_per_round
+        self.current_validation = 0
+        self.test_period = test_period
+
+        if config.fl.max_rounds <= -1 and config.rl.trainer_config.max_epochs <= -1:
+            raise ValueError("Both max_rounds and max_epochs cannot be -1 or None.")
+
+        if config.rl.trainer_config.max_epochs <= -1:
+            config.fl.max_rounds += 1
+            config.rl.trainer_config.max_epochs = (
+                config.fl.max_rounds
+                - config.rl.algorithm_config.initial_collect_steps
+                - 1
+            )
+        elif config.fl.max_rounds <= -1:
+            config.fl.max_rounds = (
+                config.rl.trainer_config.max_epochs
+                + config.rl.algorithm_config.initial_collect_steps
+                + 1
+            )
+        elif config.fl.max_rounds <= config.rl.trainer_config.max_epochs:
+            logger.warning(
+                "The number of rounds is less than the number of RL epochs. "
+                f"This will result in early resets of the environment {config.fl.max_rounds} < {config.rl.trainer_config.max_epochs}. "
+                # f"Setting max_rounds to {config.rl.trainer_config.max_epochs + 1}."
+            )
+            # config.fl.max_rounds = config.rl.trainer_config.max_epochs + 1
+
+        max_epochs = config.rl.trainer_config.max_epochs
+        config.rl.trainer_config.max_epochs = int(
+            config.rl.trainer_config.max_epochs
+            * (validations_per_round + 1)
+            / config.rl.algorithm_config.collections_per_call
+            * config.rl.algorithm_config.train_freq
+        )
+
+        if max_epochs != config.rl.trainer_config.max_epochs:
+            logger.warning(
+                f"The number of RL epochs has changed from {max_epochs} to {config.rl.trainer_config.max_epochs}."
+            )
+            logger.info(
+                f"{max_epochs} Epoch * {config.rl.algorithm_config.collections_per_call} collections per epoch / {config.rl.algorithm_config.train_freq} epochs per collection = {config.rl.trainer_config.max_epochs} total RL epochs."
+            )
 
         self.max_global_steps = max_global_steps
         self.use_gradients = config.fl.use_gradients
@@ -71,10 +119,15 @@ class BaseFLEnv(EnvBase):
                     "num_clients": config.fl.num_clients,
                     "dataset": "all",
                 },
-                fast=fast,
+                # fast=fast,
+                # verbose=verbose,
+                **config.device.model_dump(),
             )
             for _ in range(max_servers)
         ]
+
+        parent_id = self.servers[0].get_logger(logger_type="mlflow").run_id
+        parent_id = parent_id if isinstance(parent_id, str) else None
 
         ddp_settings = {
             "world_size": self.servers[0].trainer.world_size,
@@ -88,14 +141,13 @@ class BaseFLEnv(EnvBase):
         num_clients = self.data_creator.divide_dataset(
             num_subsets=config.fl.num_clients,
             key=config.fl.client_key,
-            uneven_distribution=config.fl.uneven_distribution,
             multiple_datasets=config.fl.multiple_datasets,
-            cluster_skew=config.fl.cluster_skew,
+            **config.fl.distribution.model_dump(),
         )
 
         for server in self.servers:
             server.init_data(self.data_creator.get_overall_data_module())
-            server.init_model(label_names=self.data_creator.label_names)
+            server.init_model(label_names=self.data_creator.num_classes)
             server.data_module.setup("fit")
 
         self.clients = [
@@ -103,23 +155,43 @@ class BaseFLEnv(EnvBase):
                 client_id=i,
                 data_module=self.data_creator.get_subset(i),
                 config=config,
-                label_names=self.data_creator.label_names,
+                label_names=self.data_creator.num_classes,
                 epoch=config.trainer.max_epochs,
+                parent_id=parent_id,
                 extra_callbacks=[],
                 tags={
                     "type": "client",
                     "client_id": i,
                 },
-                fast=fast,
+                # fast=fast,
+                # verbose=verbose,
+                **config.device.model_dump(),
             )
             for i in range(num_clients)
         ][:max_clients]
+
+        if config.fl.adversarial is not None:
+            # select random adversarial clients
+            adversarial_clients = random.sample(
+                self.clients, config.fl.adversarial.num_adversaries
+            )
+            for client in adversarial_clients:
+                client.adversarial(
+                    **config.fl.adversarial.model_dump(exclude=["num_adversaries"])
+                )
+                logger.info(
+                    f"Adversarial client {client.client_id} initialized with {config.fl.adversarial.adversary_type.name} and strength {client.adversary_strength}."
+                )
+                client.get_logger(logger_type="tensorboard").experiment.add_text(
+                    "adversarial",
+                    f"Adversarial client {client.client_id} with {config.fl.adversarial.adversary_type.name} and strength {client.adversary_strength}.",
+                )
 
         # Initialize the server and clients data loaders
         for client in self.clients:
             client.data_module.setup("fit")
 
-        self.max_steps = config.fl.max_rounds
+        self.max_steps = config.fl.max_rounds * (self.validations_per_round + 1)
         self.current_step = 0
 
         # Optionally, you can define action and state specs here.
@@ -243,9 +315,9 @@ class BaseFLEnv(EnvBase):
         self.servers[0].reset_parameters()
         global_model = self.servers[0].get_model()
         for server in self.servers:
-            server.load_model(global_model, reset=True)
+            server.reset(global_model)
         for client in self.clients:
-            client.load_model(global_model, reset=True)
+            client.reset(global_model)
         self.current_step = 0
 
         # Compute and return the initial state.
@@ -256,7 +328,7 @@ class BaseFLEnv(EnvBase):
         td.update(self.get_done_td(False))
         return td
 
-    def _get_state(self) -> TensorDict:
+    def _get_state(self, set_global_steps: bool = True) -> TensorDict:
         """Compute the state vector from the client models."""
 
         self.layer_keys = [
@@ -269,8 +341,16 @@ class BaseFLEnv(EnvBase):
         for group_name, group in self.group_map.items():
             group = self.devices[group_name]
             device_states = []
-            for idx, device in enumerate(group):
+            for idx, device in tqdm(
+                enumerate(group),
+                desc=f"Computing state for {group_name}",
+                total=len(group),
+                leave=True,
+            ):
                 device_states.append(self._get_device_observation(device))
+
+                if group_name == "server" and set_global_steps:
+                    device.model.set_global_step(self.clients[0].model)
 
             if isinstance(device_states[0], TensorDict):
                 batched_device_states = TensorDict(
@@ -298,14 +378,29 @@ class BaseFLEnv(EnvBase):
         self, full_test: bool = False, verbose: bool = True, prefix=""
     ) -> tuple[dict, dict]:
         results_anomaly = []
-        results_test = {device_type: [] for device_type in self.devices.keys()}
+        results_test = {
+            device_type + "_" + target: []
+            for device_type in self.devices.keys()
+            for target in ["local", "global"]
+        }
 
         for device_type in self.devices.keys():
             for device in self.devices[device_type]:
-                results_test[device_type].append(
+                if verbose:
+                    logger.info(f"{device_type}_{device.client_id}_local")
+                results_test[device_type + "_local"].append(
                     device.trainer.test(
                         model=device.model,
                         datamodule=device.data_module,
+                        verbose=verbose,
+                    )
+                )
+                if verbose:
+                    logger.info(f"{device_type}_{device.client_id}_global")
+                results_test[device_type + "_global"].append(
+                    device.trainer.test(
+                        model=device.model,
+                        datamodule=self.devices["server"][0].data_module,
                         verbose=verbose,
                     )
                 )
@@ -343,6 +438,8 @@ class BaseFLEnv(EnvBase):
         for srv_idx, server in enumerate(self.servers):
             for clt_idx, client in enumerate(self.clients):
                 # Server on client datasets
+                if verbose:
+                    logger.info(f"server{srv_idx}_on_client{clt_idx}")
                 server_result = server.trainer.test(
                     model=server.model,
                     datamodule=client.data_module,
@@ -353,6 +450,8 @@ class BaseFLEnv(EnvBase):
                     results_fine[key] = value
 
                 # Clients on server datasets
+                if verbose:
+                    logger.info(f"client{clt_idx}_on_server{srv_idx}")
                 client_result = client.trainer.test(
                     model=client.model,
                     datamodule=server.data_module,
@@ -363,6 +462,8 @@ class BaseFLEnv(EnvBase):
                     results_fine[key] = value
 
                 # Clients on server datasets
+                if verbose:
+                    logger.info(f"client{clt_idx}")
                 own_result = client.trainer.test(
                     model=client.model,
                     datamodule=client.data_module,
@@ -372,23 +473,86 @@ class BaseFLEnv(EnvBase):
                     key = f"{prefix}client{clt_idx}_{key.split('/')[-1]}"
                     results_fine[key] = value
 
-                own_result = server.trainer.test(
-                    model=server.model,
-                    datamodule=server.data_module,
-                    verbose=verbose,
-                )[0]
-                for key, value in own_result.items():
-                    key = f"{prefix}server{srv_idx}_{key.split('/')[-1]}"
-                    results_fine[key] = value
+            if verbose:
+                logger.info(f"server{srv_idx}")
+            own_result = server.trainer.test(
+                model=server.model,
+                datamodule=server.data_module,
+                verbose=verbose,
+            )[0]
+            for key, value in own_result.items():
+                key = f"{prefix}server{srv_idx}_{key.split('/')[-1]}"
+                results_fine[key] = value
 
         return results, results_fine
 
+    def save_hp_metric(self, results):
+        self.servers[0].log_hparams(results)
+
+    def log_observation(self, batch_data):
+        for group_name, group in self.devices.items():
+            if group_name not in self.observation_mapper:
+                continue
+
+            for device_idx, device in enumerate(group):
+                obs_dict = self.get_observation_dict(
+                    batch_data, group_name, prefix="device_observation/"
+                )
+                # delete all keys that does not include group_name_device_idx
+                obs_dict = {
+                    key: value
+                    for key, value in obs_dict.items()
+                    if f"{group_name}_{device_idx}" in key
+                }
+
+                # Also remove the device string from the key
+                obs_dict = {
+                    key.replace(f"_{group_name}_{device_idx}", ""): value
+                    for key, value in obs_dict.items()
+                }
+
+                for key, value in obs_dict.items():
+                    device.get_logger(logger_type="tensorboard").experiment.add_scalar(
+                        key, value, global_step=device.model.global_step
+                    )
+
+                if self.current_step % self.test_period == 0:
+                    test_result_local = device.trainer.test(
+                        model=device.model,
+                        datamodule=device.data_module,
+                        verbose=False,
+                    )[0]
+                    test_result_global = device.trainer.test(
+                        model=device.model,
+                        datamodule=self.servers[0].data_module,
+                        verbose=False,
+                    )[0]
+
+                    for key, value in test_result_local.items():
+                        log_key = f"test_local/{key.split('/')[-1]}"
+                        device.get_logger(
+                            logger_type="tensorboard"
+                        ).experiment.add_scalar(
+                            log_key,
+                            test_result_local[key],
+                            global_step=device.model.global_step,
+                        )
+                        log_key = f"test_global/{key.split('/')[-1]}"
+                        device.get_logger(
+                            logger_type="tensorboard"
+                        ).experiment.add_scalar(
+                            log_key,
+                            test_result_global[key],
+                            global_step=device.model.global_step,
+                        )
+
     def get_observation_dict(self, group_data, group, prefix=""):
+        # TODO: Better to return original, because this can be normalized
         return_dict = {}
 
         if group in group_data and "action" in group_data[group]:
             # get actions
-            group_data[group]["action"]
+            group_data[group]["action"]  # Batch x Actor x Action
             obs_key = "action"
             obs_dict = {
                 f"{prefix}{obs_key}_{group}_{idx}": group_data[group]["action"][
@@ -396,6 +560,21 @@ class BaseFLEnv(EnvBase):
                 ].mean()
                 for idx in range(group_data[group]["action"].shape[1])
             }
+
+            obs_dict = {}
+            for idx in range(group_data[group]["action"].shape[1]):
+                key = f"{prefix}{obs_key}_{group}_{idx}"
+
+                if group_data[group]["action"][:, idx].shape[-1] > 1:
+                    for value_idx in range(
+                        group_data[group]["action"][:, idx].shape[1]
+                    ):
+                        key = f"{prefix}{obs_key}_{value_idx}_{group}_{idx}"
+                        obs_dict[key] = group_data[group]["action"][:, idx][
+                            :, value_idx
+                        ].mean()
+                else:
+                    obs_dict[key] = group_data[group]["action"][:, idx].mean()
             return_dict.update(obs_dict)
 
         group_data = group_data["next"] if "next" in group_data else group_data
@@ -423,6 +602,18 @@ class BaseFLEnv(EnvBase):
                         ].mean(axis=0)
                     )
                 }
+                for idx, _ in enumerate(
+                    group_data["observation"][:, :, loss_idcs[0] : loss_idcs[1]]
+                ):
+                    for value_idx in range(
+                        group_data["observation"][
+                            :, :, loss_idcs[0] : loss_idcs[1]
+                        ].shape[-1]
+                    ):
+                        key = f"{prefix}{obs_key}_{value_idx}_{group}_{idx}"
+                        obs_dict[key] = group_data["observation"][
+                            :, :, loss_idcs[0] : loss_idcs[1]
+                        ][:, :, value_idx].mean()
 
             return_dict.update(obs_dict)
 

@@ -1,3 +1,4 @@
+import logging
 import tempfile
 from functools import partial
 
@@ -5,7 +6,7 @@ import numpy as np
 import torch
 from tensordict import TensorDictBase
 from tensordict.nn import TensorDictSequential
-from torchrl.collectors import SyncDataCollector
+from torchrl.collectors import MultiaSyncDataCollector, SyncDataCollector
 from torchrl.data import (
     LazyMemmapStorage,
     RandomSampler,
@@ -19,6 +20,8 @@ from torchrl.data.replay_buffers import (
 )
 from torchrl.data.replay_buffers.storages import LazyMemmapStorage
 from torchrl.envs import EnvBase, ExplorationType
+
+logger = logging.getLogger(__name__)
 
 
 class ReplayBufferDataset(torch.utils.data.Dataset):
@@ -149,25 +152,53 @@ def make_collector(
     storing_device: torch.device | str | None = "cpu",
     env_device: torch.device | str | None = "cpu",
     policy_device: torch.device | str | None = "cpu",
+    # TODO: Add support for these
+    policy_factory=None,
+    create_env_fn=None,
+    create_env_kwargs=None,
     exploration_type=ExplorationType.RANDOM,
+    use_buffers=False,
+    replay_buffer=None,
+    local_weight_updater=None,
 ):
     agents_exploration_policy = TensorDictSequential(*exploration_policies.values())
 
-    collector = SyncDataCollector(
-        env,
-        policy=agents_exploration_policy,
-        device=device,
-        frames_per_batch=frames_per_batch,
-        total_frames=total_frames,
-        init_random_frames=init_random_frames,
-        max_frames_per_traj=max_frames_per_traj,
-        reset_at_each_iter=False,
-        split_trajs=False,
-        exploration_type=exploration_type,
-        no_cuda_sync=False,
-        storing_device=storing_device,
-        env_device=env_device,
-        policy_device=policy_device,
-    )
+    # TODO: MultiSyncDataCollector does not work with DALI
+    if create_env_fn is None:
+        collector = SyncDataCollector(
+            env,
+            policy=agents_exploration_policy,
+            device=device,
+            frames_per_batch=frames_per_batch,
+            total_frames=total_frames,
+            init_random_frames=init_random_frames,
+            max_frames_per_traj=max_frames_per_traj,
+            reset_at_each_iter=False,
+            split_trajs=False,
+            exploration_type=exploration_type,
+            no_cuda_sync=False,
+            storing_device=storing_device,
+            env_device=env_device,
+            policy_device=policy_device,
+        )
+
+    else:
+        collector = MultiaSyncDataCollector(
+            env_maker=create_env_fn,
+            policy=agents_exploration_policy,
+            device=device,
+            frames_per_batch=frames_per_batch,
+            total_frames=total_frames,
+            init_random_frames=init_random_frames,
+            max_frames_per_traj=max_frames_per_traj,
+            reset_at_each_iter=False,
+            split_trajs=False,
+            exploration_type=exploration_type,
+            no_cuda_sync=False,
+            storing_device=storing_device,
+            env_device=env_device,
+            policy_device=policy_device,
+            cat_results="stack",
+        )
 
     return collector

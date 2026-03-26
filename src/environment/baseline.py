@@ -1,5 +1,6 @@
 import logging
 
+import lightning as L
 import torch
 from tensordict import TensorDict
 
@@ -9,6 +10,10 @@ from federated_learning.server import Server
 
 from .base_fl_env import BaseFederatedEnv
 
+# Set the logging level to ERROR to suppress lower-level logs
+logging.getLogger("lightning.pytorch").setLevel(logging.ERROR)
+L.__version__
+
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
@@ -17,22 +22,11 @@ class BaselineEnv(BaseFederatedEnv):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
-    def _server_agg(self, device: Server, action: torch.Tensor, gradient: bool = False):
-        pass
-
-    def _client_agg(
-        self,
-        device: Client,
-        action: torch.Tensor,
-        global_update: dict[str, torch.Tensor],
-    ):
-        device.W = device.load_model(global_update)
-
     def _device_aggregate(self, device: Device, action: TensorDict):
         if isinstance(device, Server):
             self.global_model = device.get_model(
                 remove_keys=[
-                    "num_batches_tracked",
+                    # "num_batches_tracked",
                     # "running_mean",
                     # "running_var",
                     "feature_extractor",
@@ -41,73 +35,33 @@ class BaselineEnv(BaseFederatedEnv):
             self.global_update = device.get_model_update()
 
         elif isinstance(device, Client):
-            action = action.to(device.model.device)
             device.save_old_model()
             device.load_model(self.global_model)
-            device.sync_W_to_active()
+            device.get_model_update()
 
     def _step(self, tensordict: TensorDict) -> TensorDict:
         step_td = TensorDict()
 
-        self.layer_keys = (
-            [k for k, p in self.servers[0].model.named_parameters() if p.requires_grad]
-            if self.layer_keys is None
-            else self.layer_keys
-        )
-
         for group_name, group in self.devices.items():
-            actions = (
-                tensordict[group_name]["action"]
-                if group_name in self.group_map
-                else torch.ones(len(group))
-            )
             rewards = []
             failed = False
 
             # Collect state before (model, loss)
             for dev_idx, device in enumerate(group):
-                action = actions[dev_idx]
+                result_before_agg = device.metrics
 
-                # check if any action is nan
-                if action.isnan().any():
-                    logger.warning(f"Action is NaN for {group_name} {dev_idx}")
-                    print(tensordict[group_name]["observation"])
-
-                result_before_agg = device.validate()
-                # Aggregate the models
-                self._device_aggregate(device, action)
+                self._device_aggregate(device, 0)
 
                 result_after_agg = device.validate()
+
+                if isinstance(device, Server):
+                    result_after_train = device.fit(fl_mode=True)
+                elif isinstance(device, Client):
+                    device.model.set_global_step(self.servers[0].model)
 
                 failed, result_after_agg = self._check_nan(
                     device, group_name, dev_idx, result_after_agg
                 )
-
-                # Train the models
-                if hasattr(device, "fit"):
-                    pass
-                else:
-                    self.clients[0].load_model(self.global_model)
-                    self.clients[0].save_old_model()
-                    self.clients[0].trainer.fit_loop.epoch_progress.reset()
-                    self.clients[0].model.fl_round += 1
-                    self.clients[0].trainer.fit(
-                        self.clients[0].model,
-                        datamodule=device.data_module,
-                    )
-                    self.clients[0].sync_active_to_W()
-                    device.load_model(
-                        self.clients[0].get_model(
-                            remove_keys=[
-                                "num_batches_tracked",
-                                # "running_mean",
-                                # "running_var",
-                                "feature_extractor",
-                            ]
-                        )
-                    )
-
-                result_after_train = device.validate()
 
                 reward = self._get_reward(
                     result_before_agg,
@@ -134,7 +88,7 @@ class BaselineEnv(BaseFederatedEnv):
             )
 
         # Get new state
-        self.state = self._get_state()
+        self.state = self._get_state(set_global_steps=False)
 
         step_td.update(self.state)
 

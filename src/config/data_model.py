@@ -1,9 +1,10 @@
 from enum import Enum
+from pathlib import Path
 
 import lightning as L
 from pydantic import BaseModel, Field, ValidationInfo, field_validator
 
-from config.data_loader_model import DataLoaderModel
+from config.data_loader_model import DATA_FOLDER, DataLoaderModel
 from data.dcase_task_2.dcase_multi_dataset import DCASEMultiDataset
 from data.dcase_task_2.dcase_pydentic import DCASEModel, MachineModel, MachineType
 
@@ -13,10 +14,10 @@ class DatasetType(str, Enum):
 
 
 class TrainType(str, Enum):
-    all = "all"  # Will be split into train, validation, test
+    all = "all"
     train = "train"
     validation = "validation"
-    fit = "fit"  # Will be split into train, validation
+    fit = "fit"
     test = "test"
     prediction = "prediction"
     keep = "keep"
@@ -27,10 +28,9 @@ DATASET = DatasetType.DCASEModel
 
 class DatasetModel(BaseModel):
     dataset_class: DatasetType = DATASET
-    dataset_params: DCASEModel = Field(
-        DCASEModel() if DATASET == DatasetType.DCASEModel else None
-    )
+    dataset_params: DCASEModel = Field(DCASEModel())
     split_type: TrainType = TrainType.all
+    max_samples: int | None = None
 
     @field_validator("dataset_params", mode="before")
     @classmethod
@@ -52,23 +52,31 @@ def get_class_from_str(class_name: str):
 
 
 class MergeLabelsModel(BaseModel):
-    columns: list[str] = ["class"]
+    columns: list[str] | dict[str, list[str]] = ["class"]
     logits: bool = False
 
 
 class SuperDatasetModel(BaseModel):
-    label_names: list[str] = ["machine", "target", "anomaly"]
+    label_names: list[str] = ["class", "anomaly"]
     merge_labels: dict[str, MergeLabelsModel] = {
-        "class": MergeLabelsModel(columns=["machine"]),
+        "class": MergeLabelsModel(columns=["machine", "target"]),
         "anomaly": MergeLabelsModel(columns=["y_true"]),
     }
     create_dataset: bool = False
 
 
+class PreProcessingModel(BaseModel):
+    use_preprocessing: bool = False
+    save_dir: Path = DATA_FOLDER / Path("PreProcessed")
+    file_key: str = "file"
+    overwrite: bool = True
+    skip: bool = False
+    output_format: str = "tensordict"
+    allow_vram: bool = False
+
+
 class DatasetModels(BaseModel):
-    datasets: list[DatasetModel] = [DatasetModel()]
     datasets: list[DatasetModel] = [
-        # DatasetModel(type=TrainType.fit),
         DatasetModel(
             dataset_params=DCASEModel(
                 machines=[
@@ -103,3 +111,7 @@ class DatasetModels(BaseModel):
     data_loader_settings: DataLoaderModel = DataLoaderModel()
 
     super_dataset: SuperDatasetModel = SuperDatasetModel()
+
+    preprocessor: PreProcessingModel = PreProcessingModel()
+
+    weights_classes: dict[str, list[float]] | None = None

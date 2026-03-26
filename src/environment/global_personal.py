@@ -1,5 +1,6 @@
 import logging
 
+import lightning as L
 import torch
 from tensordict import TensorDict
 
@@ -8,6 +9,10 @@ from federated_learning.device import Device
 from federated_learning.server import Server
 
 from .base_fl_env import BaseFederatedEnv
+
+# Set the logging level to ERROR to suppress lower-level logs
+logging.getLogger("lightning.pytorch").setLevel(logging.ERROR)
+L.__version__
 
 logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
@@ -20,6 +25,8 @@ class GlobalLocalFederatedEnv(BaseFederatedEnv):
     ):
         super().__init__(**kwargs)
 
+        self.device_rewards = None
+
     def _reset(self, tensordict: TensorDict | None = None, **kwargs) -> TensorDict:
         # Reset the server and clients.
         return super()._reset(tensordict, **kwargs)
@@ -28,9 +35,10 @@ class GlobalLocalFederatedEnv(BaseFederatedEnv):
         if self.use_gradients:
             device.aggregate(
                 target=device.W,
-                sources=[client.dW for client in self.clients],
+                sources=[client.dW_value() for client in self.clients],
                 source_weights=action,
                 is_gradient_update=True,
+                normalize_weights=True,
                 remove_keys=[
                     "num_batches_tracked",
                     # "running_mean",
@@ -41,9 +49,10 @@ class GlobalLocalFederatedEnv(BaseFederatedEnv):
         else:
             device.aggregate(
                 target=device.W,
-                sources=[client.W for client in self.clients],
+                sources=[client.W_value() for client in self.clients],
                 source_weights=action,
                 is_gradient_update=False,
+                normalize_weights=True,
                 remove_keys=[
                     "num_batches_tracked",
                     # "running_mean",
@@ -52,9 +61,7 @@ class GlobalLocalFederatedEnv(BaseFederatedEnv):
                 ],
             )
 
-    def _client_agg(self, device: Device, action, global_update):
-        action = 0.5 * (action + 1.0)
-
+    def _client_agg(self, device: Client, action, global_update):
         if self.use_gradients:
             device.aggregate(
                 target=device.W,
@@ -85,19 +92,30 @@ class GlobalLocalFederatedEnv(BaseFederatedEnv):
     def _device_aggregate(self, device: Device, action: TensorDict):
         if isinstance(device, Server):
             device.sync_W_to_active()
-            self.global_model_old = device.save_old_model()
+            if self.current_validation == 0:
+                device.save_old_model()
+            else:
+                device.load_old_model()
             self._server_agg(device, action)
             self.global_model = device.sync_W_to_active()
             self.global_update = device.get_model_update()
 
         elif isinstance(device, Client):
             action = action.to(device.model.device)
-            if self.use_gradients:
+            if self.current_validation == 0 and not self.use_gradients:
+                device.save_old_model()
+            else:
                 device.load_old_model()
             self._client_agg(device, action, self.global_update)
-            device.sync_W_to_active()
+            device.sync_W_to_active()  # This might also cause problems
 
-    def _check_nan(self, device, group_name, dev_idx, result_after_agg):
+    def _check_nan(
+        self,
+        device: Device,
+        group_name: str,
+        dev_idx: int,
+        result_after_agg: list[dict],
+    ):
         failed = False
         if torch.tensor(result_after_agg[0]["val/loss"]).isnan():
             logger.warning(f"Loss is NaN for {group_name} {dev_idx}")
@@ -117,23 +135,3 @@ class GlobalLocalFederatedEnv(BaseFederatedEnv):
             failed = True
 
         return failed, result_after_agg
-
-    def _get_reward(
-        self,
-        result_before_agg: dict,
-        result_after_agg: dict,
-        result_after_train: dict,
-        failed: bool = False,
-    ):
-        reward = torch.tensor(-1 * result_after_agg[0]["val/loss"])
-        reward = torch.tensor(
-            (result_before_agg[0]["val/loss"] - result_after_agg[0]["val/loss"])
-            / (result_before_agg[0]["val/loss"] + 1e-5)
-        ).clamp(min=0, max=None)
-
-        if failed:
-            reward = torch.tensor(-1.0)
-
-        reward = reward.clamp(min=-1.0, max=1.0)
-
-        return reward

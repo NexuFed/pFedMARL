@@ -1,4 +1,5 @@
 # Federated Learning Client
+import copy
 import logging
 from pathlib import Path
 
@@ -6,8 +7,7 @@ import lightning as L
 import torch
 
 from federated_learning.device import Device
-
-logger = logging.getLogger("lightning.pytorch")
+from config.fl_model import AdversaryType
 
 
 class Client(Device):
@@ -23,8 +23,12 @@ class Client(Device):
     ):
         super().__init__(client_id=client_id, **kwargs)
         self.epoch = epoch
+        self.adversary_type = None
+
+        if hasattr(data_module.datasets[0], "data"):
+            data_module.prepared = True
+
         self.init_trainable(
-            epoch=epoch,
             extra_callbacks=extra_callbacks,
             data_module=data_module,
             label_names=label_names,
@@ -34,62 +38,27 @@ class Client(Device):
         self.data_module.setup("fit")
         self.data_module.setup("test")
 
-    def fit(self, checkpoint: Path | None = None, fl_mode: bool = True):
-        if fl_mode:
-            # Get loss before training
-            result = self.trainer.validate(
-                self.model,
-                datamodule=self.data_module,
-                verbose=False if self.not_verbose else True,
-            )
-            self.validation_loss_before_training = torch.tensor([result[0]["val/loss"]])
+    def adversarial(
+        self,
+        adversary_strength: float = 1.0,
+        adversary_type: AdversaryType = AdversaryType.WEIGHT_UPDATE,
+    ):
+        self.adversary_strength = adversary_strength
+        self.adversary_type = adversary_type
+        self.tags["adversarial"] = adversary_type.name
 
-            # Save the model before training
-            self.sync_W_to_active()
-            self.save_old_model()
+    def apply_param_noise(self, params: dict[str, torch.Tensor]):
+        if self.adversary_type == AdversaryType.WEIGHT_UPDATE:
+            for param in params.values():
+                if isinstance(param, torch.Tensor):
+                    param.data += torch.randn_like(param) * self.adversary_strength
 
-        if self.reset_trainer_on_fit:
-            self.trainer.fit_loop.epoch_progress.reset()
-            self.model.fl_round += 1
+    def W_value(self):
+        W = copy.deepcopy(self.W)
+        self.apply_param_noise(W)
+        return W
 
-        # Train the model
-        self.trainer.fit(
-            self.model,
-            datamodule=self.data_module,
-            ckpt_path=checkpoint,
-        )
-
-        if fl_mode:
-            self.sync_active_to_W()
-            self.get_model_update()
-
-            # Get loss after training
-            result = self.trainer.validate(
-                self.model,
-                datamodule=self.data_module,
-                verbose=False if self.not_verbose else True,
-            )
-            self.validation_loss_after_training = torch.tensor([result[0]["val/loss"]])
-            self.validation_losses_after_training = self.model.validation_losses
-
-        if self.trainer.checkpoint_callback:
-            best_model_path = self.trainer.checkpoint_callback.best_model_path
-        else:
-            best_model_path = None
-
-        return best_model_path
-
-    def test(self):
-        logger.info("Start testing")
-        self.trainer.test(
-            model=self.model,
-            datamodule=self.data_module,
-            # ckpt_path="last",  # "best", "last", "path/to/checkpoint"
-        )
-
-        if self.trainer.checkpoint_callback:
-            best_model_path = self.trainer.checkpoint_callback.best_model_path
-        else:
-            best_model_path = None
-
-        return best_model_path, self.get_run_id()
+    def dW_value(self):
+        dW = copy.deepcopy(self.dW)
+        self.apply_param_noise(dW)
+        return dW

@@ -136,3 +136,4 @@ core
 .configs
 .experiments
 .export
+hostname.env

@@ -3,27 +3,37 @@ from pathlib import Path
 from typing import Union
 
 import lightning as L
-from pydantic import BaseModel, Field, ValidationInfo, field_validator
+from pydantic import BaseModel, Field, ValidationInfo, field_serializer, field_validator
 
+from config.model_heads import HeadModel
 from models.ae.ae_model import AEModel
 from models.ae.ae_pydentic import AEConfigModel
+from models.ast.ast_module import ASTModel
+from models.ast.ast_pydentic import ASTConfigModel
 
 
 # Used
 class ModelType(str, Enum):
     AEModel = "AEModel"
+    ASTModel = "ASTModel"
 
 
 # Change this for the default model configs
-MODEL = ModelType.AEModel
+MODEL = ModelType.ASTModel
 
 
 class NetworkModel(BaseModel):
     network_class: ModelType = MODEL
-    network_params: Union[None, AEConfigModel] = (
-        Field(AEConfigModel()) if MODEL == ModelType.AEModel else None
+    network_params: Union[None, AEConfigModel, ASTConfigModel] = (
+        Field(AEConfigModel())
+        if MODEL == ModelType.AEModel
+        else Field(ASTConfigModel())
+        if MODEL == ModelType.ASTModel
+        else None
     )
     checkpoint_dir: Union[Path, None] = None
+
+    heads: HeadModel = HeadModel()
 
     @field_validator("network_params", mode="before")
     @classmethod
@@ -31,6 +41,8 @@ class NetworkModel(BaseModel):
         network_class = info.data.get("network_class")
         if network_class == AEModel:
             return AEConfigModel(**v)
+        elif network_class == ASTModel:
+            return ASTConfigModel(**v)
         else:
             raise ValueError(f"Unsupported network_class: {network_class}")
 
@@ -38,6 +50,13 @@ class NetworkModel(BaseModel):
     @classmethod
     def transform(cls, raw: str) -> L.LightningModule:
         return get_class_from_str(raw)
+
+    @field_serializer("network_class")
+    def serialize_network_class(self, value) -> str:
+        """Serialize network_class back to string for YAML/JSON output."""
+        if isinstance(value, ModelType):
+            return value.name
+        return value.__name__
 
 
 def get_class_from_str(class_name: str):

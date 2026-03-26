@@ -1,5 +1,11 @@
+from pathlib import Path
+
+import lightning as L
 import torch
 import torch.nn.functional as F
+
+from federated_learning.client import Client
+from utils.logger import end_run
 
 from .device import Device
 
@@ -13,7 +19,51 @@ class Server(Device):
 
         if not self.fast:
             self.init_callbacks_plugins()
+        else:
+            self.callbacks = []
+            self.plugins = []
+            self.logger_list = []
+
         self.init_trainer(enable_model_summary=self.enable_model_summary)
+
+        self.save_config()
+
+    def end_run(self):
+        end_run()
+
+    def save_config(self):
+        tb_logger = self.get_logger("tensorboard")
+        if tb_logger is None or isinstance(
+            tb_logger, L.pytorch.loggers.logger.DummyLogger
+        ):
+            return
+        experiment_name = Path(tb_logger.log_dir).name
+        config_export_path = (
+            self.config.logger.log_dir
+            / self.config.config_path.stem
+            / self.config.logger.experiment_name
+            / (experiment_name + ".yaml")
+        )
+
+        config_export_path.parent.mkdir(parents=True, exist_ok=True)
+
+        config_export_path.write_text(self.config.to_yaml())
+
+        return config_export_path
+
+    def log_clients_hparams(self, client_results: list[list[dict]]):
+        results = {}
+        for client_result in client_results:
+            for result in client_result:
+                for key, value in result.items():
+                    if key not in results:
+                        results[key] = []
+                    results[key].append(value)
+
+        for key, value in results.items():
+            results[key] = sum(value) / len(value)
+
+        self.log_hparams(results)
 
     def get_similarity_and_norm(
         self,
@@ -22,7 +72,6 @@ class Server(Device):
         normalize: bool = True,
         layer_keys: list[str] = None,
     ) -> tuple[torch.Tensor, torch.Tensor]:
-        # Get state_dicts and aggregate
         source_dict = (
             {k: source_dict[k] for k in layer_keys} if layer_keys else source_dict
         )

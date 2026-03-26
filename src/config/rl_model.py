@@ -12,9 +12,14 @@ class EnvironmentModel(BaseModel):
     max_clients: int | None = None
     batch_size: int | None = None
     device: str = "cpu"
-    fast: bool = True
     max_global_steps: int | None = 0
     norm_obs_reward: bool = False
+    ditto_manual: bool = True
+    ditto_lambda: float | None = None
+    single_ditto_round: bool = False
+    train_after_agg: bool = False
+    validations_per_round: int = 0
+    test_period: int = 2
 
 
 class AgentModel(BaseModel):
@@ -23,22 +28,39 @@ class AgentModel(BaseModel):
     centralized_policy: bool = False
     depth_policy: int = 2
     num_cells_policy: int | list[int] = 256
-    annealing_num_steps: int = 90
+    activation_class_policy: str = "torch.nn.Tanh"
+    last_activation_policy: str = "torch.nn.Identity"
+    annealing_num_steps: int = 80
     noise_type: str = "AdditiveGaussian"
-    init_value: float = 0.25
-    end_value: float = 0.1
+    init_value: float = 0.40
+    end_value: float = 0.05
+    mean: float = 0.0
+    std: float = 1.0
     # Value Network
-    share_parameters_critic: bool = True
-    centralised_critic: bool = True
+    share_parameters_critic: bool = False
+    centralized_critic: bool = False
     depth_critic: int = 2
     num_cells_critic: int | list[int] = 256
+    activation_class_critic: str = "torch.nn.ELU"
+    dropout_policy: float = 0.0
+    dropout_critic: float = 0.0
+
+
+class DDPGLossModel(BaseModel):
+    gamma: float = 0.99
+    lmbda: float | None = None
+    polyak_tau: float = 0.99
+    actor_lr: float = 4e-4
+    critic_lr: float = 3e-3
+    actor_weight_decay: float = 0.0
+    critic_weight_decay: float = 1e-2
 
 
 class TD3LossModel(BaseModel):
-    gamma: float = 0.82
-    lmbda: float | None = 0.67
-    polyak_tau: float = 0.99
-    actor_lr: float = 1e-3
+    gamma: float = 0.80
+    lmbda: float | None = 0.35
+    polyak_tau: float = 0.01
+    actor_lr: float = 1e-2
     critic_lr: float = 1e-4
     actor_weight_decay: float = 0.0
     critic_weight_decay: float = 0.0
@@ -50,9 +72,7 @@ class TD3LossModel(BaseModel):
 class CollectorModel(BaseModel):
     total_frames: int = -1
     frames_per_batch: int = 1
-    max_frames_per_traj: int | None = (
-        None  # Reset the environment after this many frames
-    )
+    max_frames_per_traj: int | None = None
     init_random_frames: int = 0
     device: str | None = "cpu"
     storing_device: str | None = "cpu"
@@ -74,27 +94,31 @@ class MADDPGModel(BaseModel):
     batch_size: int = 8
     train_freq: float = 1
     collections_per_call: int = 1
-    initial_collect_steps: int = 1
+    initial_collect_steps: int = 8
     max_grad_norm: float = 10.0
-    test_freq: int = 200
-    policy_update_delay: int = 2
+    test_freq: int = 150
+    policy_update_delay: int = 4
     perform_validation: bool = False
+    perform_test: bool = True
+    hp_metric_name: str = "val/loss"
     agent_config: AgentModel = AgentModel()
-    loss_config: TD3LossModel = TD3LossModel()
+    loss_config: DDPGLossModel | TD3LossModel = DDPGLossModel()
     collector_config: CollectorModel = CollectorModel()
     buffer_config: BufferModel = BufferModel()
 
 
 class ReinforcementLearningModel(BaseModel):
-    environment_name: str = (
-        "maddpg_global_local"  # maddpg_global_local maddpg_fed_sgd debug
-    )
+    environment_name: str = "maddpg_global_local"
     environment_config: EnvironmentModel = EnvironmentModel()
-    algorithm_name: str = "td3"  # "maddpg"
+    algorithm_name: str = "td3"
     algorithm_config: MADDPGModel = MADDPGModel()
     logger_config: LoggerModel = LoggerModel(
-        logger_name="pFedMARL",
+        experiment_name="Debug",
+        tensorboard_use=True,
         tensorboard_dir=Path(f"{LOG_FOLDER}/tensorboard"),
+        mlflow_use=False,
+        mlflow_uri="file://" + str(Path(f"{LOG_FOLDER}/mlflow")),
+        study_name="fl_td3_debug",
     )
     trainer_config: TrainerModel = TrainerModel(
         max_epochs=200,

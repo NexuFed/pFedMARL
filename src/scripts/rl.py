@@ -6,23 +6,26 @@ from torchrl.envs.transforms import InitTracker, RewardSum
 
 from config.config_model import Config, parse_config
 from environment.baseline import BaselineEnv
+from environment.ditto import DittoEnv
 from environment.fed_sgd import FedSGDEnv
 from environment.global_personal import GlobalLocalFederatedEnv
+from reinforcement_learning.maddpg.maddpg import MADDPGModule
 from reinforcement_learning.td3.td3 import TD3Module
 from utils.lightning_utils import init_callbacks_plugins, init_seeds, init_trainer
 from utils.logger import init_logger
 
-logger = logging.getLogger("lightning.pytorch")
+logger = logging.getLogger("model." + __name__)
 logging.getLogger("lightning").setLevel(logging.INFO)
 
 
-def rl_train(
-    type_to_run: str = "debug",
-    config_path: Path | None = None,
+def env_train(
+    config_path: Path | str | None = None,
     config: Config | None = None,
+    extra_callbacks: list | None = None,
+    override: list[str] | None = None,
 ):
     if config is None and config_path is not None:
-        config = parse_config(config_path)
+        config = parse_config(config_path, override=override)
     elif config is None and config_path is None:
         raise ValueError("Either config or config_path must be provided.")
 
@@ -40,9 +43,13 @@ def rl_train(
             config=config,
             **config.rl.environment_config.model_dump(),
         )
-
     elif type_to_run == "baseline":
         env = BaselineEnv.make_env(
+            config=config,
+            **config.rl.environment_config.model_dump(),
+        )
+    elif type_to_run == "ditto":
+        env = DittoEnv.make_env(
             config=config,
             **config.rl.environment_config.model_dump(),
         )
@@ -54,7 +61,6 @@ def rl_train(
             max_steps=100,
             device="cpu",
             seed=42,
-            # Scenario specific
             num_good_agents=7,
             num_adversaries=7,
             num_landmarks=2,
@@ -68,23 +74,39 @@ def rl_train(
         )
     else:
         raise ValueError(
-            f"Environment {type_to_run} is not supported. Supported environments: maddpg_global_local, maddpg_fed_sgd, debug"
+            f"Environment {type_to_run} is not supported. "
+            f"Supported: maddpg_global_local, maddpg_fed_sgd, baseline, ditto, debug"
         )
 
-    # %%
-    rl_module = TD3Module(env=env, **config.rl.algorithm_config.model_dump())
+    if config.rl.algorithm_name == "maddpg":
+        rl_module = MADDPGModule(envs=env, **config.rl.algorithm_config.model_dump())
+    elif config.rl.algorithm_name == "td3":
+        rl_module = TD3Module(envs=env, **config.rl.algorithm_config.model_dump())
+    else:
+        raise ValueError(
+            f"Algorithm {config.rl.algorithm_name} is not supported. "
+            f"Supported: maddpg, td3"
+        )
 
-    # %%
-    logger_list = init_logger(
+    logger_list, model_checkpoint_path = init_logger(
         **config.rl.logger_config.model_dump(),
+        config_path=config.config_path,
     )
     callbacks, plugins = init_callbacks_plugins(
         **config.rl.callback_config.model_dump(),
+        model_checkpoint_path=model_checkpoint_path,
+        extra_callbacks=extra_callbacks,
     )
     trainer = init_trainer(
-        callbacks, plugins, logger_list, **config.rl.trainer_config.model_dump()
+        callbacks,
+        plugins,
+        logger_list,
+        **config.rl.trainer_config.model_dump(),
+        enable_model_summary=True,
     )
 
     trainer.fit(rl_module)
 
-    return env, rl_module
+    results = rl_module.log_test(verbose=True)
+
+    return results

@@ -1,5 +1,6 @@
 import logging
 
+import matplotlib
 import matplotlib.pyplot as plt
 import pandas as pd
 import torch
@@ -9,7 +10,7 @@ from config.data_model import TrainType
 from data.super_dataset.sub_data_module import SuperDataModule
 from data.super_dataset.super_dataset import SuperDataset
 
-logger = logging.getLogger("lightning.pytorch")
+logger = logging.getLogger("data." + __name__)
 
 
 class DataCreator:
@@ -44,8 +45,21 @@ class DataCreator:
             n_datasets = len(self.datasets)
 
             if hasattr(dataset, "meta"):
+                if (
+                    dataset_config.max_samples is not None
+                    and len(dataset.meta) > dataset_config.max_samples
+                ):
+                    dataset.meta = dataset.meta.sample(
+                        n=dataset_config.max_samples
+                    ).reset_index(drop=True)
                 self.datasets.append(dataset)
             elif hasattr(dataset, "datasets"):
+                if dataset_config.max_samples is not None:
+                    for ds in dataset.datasets:
+                        if len(ds.meta) > dataset_config.max_samples:
+                            ds.meta = ds.meta.sample(
+                                n=dataset_config.max_samples
+                            ).reset_index(drop=True)
                 self.datasets.extend(dataset.datasets)
             else:
                 raise ValueError("Invalid dataset")
@@ -56,7 +70,7 @@ class DataCreator:
                     if dataset_config.split_type is not (None or TrainType.keep)
                     else ds.meta["split"]
                 )
-                # Unifie validation names
+                # Unify validation names
                 ds.meta["split"] = ds.meta["split"].apply(
                     lambda x: TrainType.validation.value if "val" in x else x
                 )
@@ -81,6 +95,9 @@ class DataCreator:
         )
 
         self.label_names = self.super_dataset.label_names
+        self.num_classes = self.super_dataset.num_classes
+
+        self.preprocessor = None
 
     def create_data_module(self, dataset: torch.utils.data.Dataset):
         return SuperDataModule(
@@ -93,15 +110,16 @@ class DataCreator:
             prepare_functions=[
                 ds.prepare_data for ds in self.datasets if hasattr(ds, "prepare_data")
             ],
+            preprocessor=self.preprocessor,
+            weights_classes=self.config.data.weights_classes,
         )
 
     def divide_dataset(
         self,
         num_subsets: int | None = 1,
         key: str | None = None,
-        uneven_distribution: float = 0.5,
         multiple_datasets: bool = False,
-        cluster_skew: bool = False,
+        **kwargs,
     ):
         assert (
             ValueError("Either num_subsets or key should be provided")
@@ -119,8 +137,8 @@ class DataCreator:
                 num_subsets,
                 key=key,
                 multiple_datasets=multiple_datasets,
-                uneven_distribution=uneven_distribution,
-                cluster_skew=cluster_skew,
+                seed=self.config.seed,
+                **kwargs,
             )
         elif key is not None:
             num_subsets = self.super_dataset.divide_dataset_by_key(key=key)
@@ -141,6 +159,15 @@ class DataCreator:
         label_key: str = "machine",
         figsize=(10, 6),
         scale_factor: float = 1000,
+        ax=None,
+        title="Class Distribution",
+        xlabel=r"Client $i$",
+        increase_index: bool = False,
+        is_subplot: bool = False,
+        aspect="equal",
+        adversarial_indices: list[int] = [],
+        grid: bool = True,
+        every_n_ticks: int = 1,
     ):
         df_count = (
             self.super_dataset.meta.groupby([client_key, label_key])
@@ -148,30 +175,57 @@ class DataCreator:
             .reset_index(name="count")
         )
 
+        if increase_index:
+            df_count[client_key] += 1
+            df_count[label_key] += 1
+
         scale_factor = scale_factor / df_count["count"].max()
 
-        fig, ax = plt.subplots(figsize=figsize)
+        if ax is None:
+            fig, ax = plt.subplots(figsize=figsize)
+        else:
+            fig = ax.figure
+
+        ax.grid(grid)
+
         ax.scatter(
-            df_count["assignment"],
+            df_count[client_key],
             df_count["machine"],
             s=df_count["count"] * scale_factor,
-            c="blue",
+            c=matplotlib.rcParams["axes.prop_cycle"].by_key()["color"][0],
             alpha=0.7,
             label="Count",
         )
-        ax.set_xlabel("Client")
-        ax.set_ylabel(label_key.capitalize())
-        ax.set_title("Class Distribution")
-        ax.grid(True)
-        ax.set_xticks(df_count["assignment"].unique())
-        ax.set_yticks(df_count["machine"].unique())
-        ax.set_xticklabels(df_count["assignment"].unique().astype(int))
-        ax.set_yticklabels(df_count["machine"].unique())
-        # ax.legend(
-        #     markerscale=0.5,
-        # )
-        ax.set_aspect("equal")
-        fig.tight_layout()
-        # plt.show()
+        ax.scatter(
+            df_count[df_count[client_key].isin(adversarial_indices)][client_key],
+            df_count[df_count[client_key].isin(adversarial_indices)]["machine"],
+            s=df_count[df_count[client_key].isin(adversarial_indices)]["count"]
+            * scale_factor,
+            c=matplotlib.rcParams["axes.prop_cycle"].by_key()["color"][3],
+            alpha=0.7,
+            label="Adversarial Client",
+        )
+        ax.set_xlabel(xlabel)
+        ax.set_title(title)
+        clients = df_count[client_key].unique()
+        if every_n_ticks > 1:
+            ax.set_xticks(clients[::every_n_ticks])
+            ax.set_xticklabels(clients[::every_n_ticks].astype(int))
+        else:
+            ax.set_xticks(clients)
+            ax.set_xticklabels(clients.astype(int))
+
+        if not is_subplot:
+            ax.set_ylabel(label_key.capitalize())
+            if every_n_ticks > 1:
+                ax.set_yticks(df_count[label_key].unique()[::every_n_ticks])
+                ax.set_yticklabels(df_count[label_key].unique()[::every_n_ticks])
+            else:
+                ax.set_yticks(df_count[label_key].unique())
+                ax.set_yticklabels(df_count[label_key].unique())
+        else:
+            ax.tick_params(axis="y", labelleft=False)
+
+        ax.set_aspect(aspect)
 
         return fig

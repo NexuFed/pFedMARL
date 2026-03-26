@@ -3,6 +3,7 @@ from tensordict.nn import InteractionType, TensorDictModule, TensorDictSequentia
 from torchrl.envs import EnvBase
 from torchrl.modules import (
     AdditiveGaussianModule,
+    ConsistentDropout,
     MultiAgentMLP,
     OrnsteinUhlenbeckProcessModule,
     ProbabilisticActor,
@@ -22,14 +23,19 @@ def make_maddpg_actors(
     centralized: bool = False,
     depth: int = 2,
     num_cells: int | list[int] = 256,
-    activation_class: torch.nn.Module = torch.nn.ReLU,  # torch.nn.Tanh,
+    activation_class: str = "torch.nn.Tanh",  # torch.nn.ReLU,  # torch.nn.Tanh,
+    last_activation: str = "torch.nn.Identity",
     distribution_class: type = TanhDelta,
     default_interaction_type=InteractionType.RANDOM,
+    dropout: float = 0.0,
 ) -> dict[str, ProbabilisticActor]:
     """
     Create the MADDPG agent consisting of the actor, critic, and an exploration policy.
     The actor maps observations to actions, while the critic estimates the state-action value.
     """
+    activation_class = getattr(torch.nn, activation_class.split(".")[-1])
+    last_activation = getattr(torch.nn, last_activation.split(".")[-1])
+
     policies = {}
     for group, _agents in env.group_map.items():
         policy_net = torch.nn.Sequential(
@@ -41,13 +47,15 @@ def make_maddpg_actors(
                     -1
                 ],  # n_actions_per_agents
                 n_agents=len(_agents),  # Number of agents in the group
-                centralised=centralized,  # the policies are decentralised (i.e., each agent will act from its local observation)
+                centralized=centralized,  # the policies are decentralised (i.e., each agent will act from its local observation)
                 share_params=share_parameters_policy,
                 depth=depth,
                 num_cells=num_cells,
                 activation_class=activation_class,
+                dropout=dropout,
             ),
-            torch.nn.Softmax(dim=-1) if group == "server" else torch.nn.Tanh(),
+            # ConsistentDropout(p=dropout_p),
+            last_activation(),
         )
 
         # policy_module = TensorDictModule(
@@ -83,7 +91,7 @@ def make_maddpg_explorer(
     init_value: float = 0.5,
     end_value: float = 0.001,
     mean: float = 0,
-    std: float = 0.01,
+    std: float = 1.0,
 ):
     """
     Create a synchronous data collector for MADDPG.
@@ -124,14 +132,16 @@ def make_maddpg_explorer(
 
 def make_maddpg_critics(
     env: EnvBase,
-    centralised: bool = True,
+    centralized: bool = True,
     share_parameters_critic: bool = True,
     depth: int = 2,
     num_cells: int | list[int] = 256,
-    activation_class: torch.nn.Module = torch.nn.ReLU,
+    activation_class: str = "torch.nn.ELU",
+    dropout: float = 0.0,
 ):
-    critics = {}
+    activation_class = getattr(torch.nn, activation_class.split(".")[-1])
 
+    critics = {}
     for group, agents in env.group_map.items():
         # This module applies the lambda function: reading the action and observation entries for the group
         # and concatenating them in a new ``(group, "obs_action")`` entry
@@ -141,17 +151,19 @@ def make_maddpg_critics(
             out_keys=[(group, "obs_action")],
         )
 
+        # critic_module = TensorDictModule(
         critic_module = ValueOperator(
             module=MultiAgentMLP(
                 n_agent_inputs=env.observation_spec[group, "observation"].shape[-1]
                 + env.full_action_spec[group, "action"].shape[-1],
                 n_agent_outputs=1,  # 1 value per agent
                 n_agents=len(agents),
-                centralised=centralised,
+                centralised=centralized,
                 share_params=share_parameters_critic,
                 depth=depth,
                 num_cells=num_cells,
                 activation_class=activation_class,
+                dropout=dropout,
             ),
             in_keys=[(group, "obs_action")],  # Read ``(group, "obs_action")``
             out_keys=[
@@ -170,16 +182,21 @@ def make_maddpg_agents(
     centralized_policy: bool = False,
     depth_policy: int = 2,
     num_cells_policy: int | list[int] = 256,
-    activation_class_policy: torch.nn.Module = torch.nn.ReLU,  # torch.nn.Tanh,
+    activation_class_policy: str = "torch.nn.Tanh",  # torch.nn.ReLU,  # torch.nn.Tanh,
+    last_activation_policy: str = "torch.nn.Identity",
     annealing_num_steps=20,
     noise_type: str = "AdditiveGaussian",
     init_value: float = 0.5,
     end_value: float = 0.001,
+    mean: float = 0.0,
+    std: float = 1.0,
     share_parameters_critic: bool = True,
-    centralised_critic: bool = True,
+    centralized_critic: bool = True,
     depth_critic: int = 2,
     num_cells_critic: int | list[int] = 256,
-    activation_class_critic: torch.nn.Module = torch.nn.Tanh,
+    activation_class_critic: str = "torch.nn.ELU",
+    dropout_policy: float = 0.0,
+    dropout_critic: float = 0.0,
 ):
     policies = torch.nn.ModuleDict(
         make_maddpg_actors(
@@ -189,6 +206,8 @@ def make_maddpg_agents(
             depth=depth_policy,
             num_cells=num_cells_policy,
             activation_class=activation_class_policy,
+            last_activation=last_activation_policy,
+            dropout=dropout_policy,
         )
     )
 
@@ -196,12 +215,15 @@ def make_maddpg_agents(
         make_maddpg_critics(
             env,
             share_parameters_critic=share_parameters_critic,
-            centralised=centralised_critic,
+            centralized=centralized_critic,
             depth=depth_critic,
             num_cells=num_cells_critic,
             activation_class=activation_class_critic,
+            dropout=dropout_critic,
         )
     )
+
+    # model = nn.ModuleList([policies, critics])
 
     explorers = torch.nn.ModuleDict(
         make_maddpg_explorer(
@@ -210,6 +232,8 @@ def make_maddpg_agents(
             noise_type=noise_type,
             init_value=init_value,
             end_value=end_value,
+            mean=mean,
+            std=std,  # std is the standard deviation of the noise
         )
     )
 
@@ -220,13 +244,13 @@ def make_maddpg_loss_modules(
     env: EnvBase,
     policies,
     critics,
-    gamma: float = 0.99,
-    lmbda: float | None = None,
-    polyak_tau: float = 0.005,
-    actor_lr: float = 1e-4,
-    critic_lr: float = 1e-3,
-    actor_weight_decay: float = 0,
-    critic_weight_decay: float = 1e-2,
+    gamma: float = 0.80,
+    lmbda: float | None = 0.35,
+    polyak_tau: float = 0.01,
+    actor_lr: float = 1e-2,
+    critic_lr: float = 1e-4,
+    actor_weight_decay: float = 1e-5,
+    critic_weight_decay: float = 1e-3,
 ):
     loss_modules = {}
     for group, _agents in env.group_map.items():
@@ -290,6 +314,11 @@ def make_td3_loss_modules(
     critic_lr: float = 1e-3,
     actor_weight_decay: float = 0,
     critic_weight_decay: float = 1e-2,
+    policy_noise: float = 0.2,
+    noise_clip: float = 0.5,
+    delay_actor: bool = True,
+    delay_qvalue: bool = True,
+    separate_losses: bool = False,
 ):
     loss_modules = {}
     for group, _agents in env.group_map.items():
@@ -299,6 +328,11 @@ def make_td3_loss_modules(
             num_qvalue_nets=num_qvalue_nets,
             loss_function=loss_function,
             action_spec=env.full_action_spec[group, "action"],
+            policy_noise=policy_noise,
+            noise_clip=noise_clip,
+            delay_actor=delay_actor,
+            delay_qvalue=delay_qvalue,
+            separate_losses=separate_losses,
         )
         loss_module.set_keys(
             action=(group, "action"),
@@ -337,3 +371,7 @@ def make_td3_loss_modules(
     }
 
     return torch.nn.ModuleDict(loss_modules), target_updaters, optimizers
+
+
+if __name__ == "__main__":
+    pass
