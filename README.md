@@ -27,8 +27,8 @@ The paper configs still contain legacy `/mnt/nvme_nfs/...` paths. They are remap
 Example:
 
 ```bash
-export PFEDMARL_DATA_ROOT=/data
-export PFEDMARL_LOG_ROOT=/logs
+export PFEDMARL_DATA_ROOT=/mnt/prisma/data
+export PFEDMARL_LOG_ROOT=/mnt/prisma/logs
 ```
 
 With that setup, the dataset is expected at `/data/DCASET2`.
@@ -49,7 +49,7 @@ Run a single paper experiment:
 python src/main.py env .config/fl_paper/012/14_cs_tinyast_w.yaml
 ```
 
-Run the full ICASSP comparison batch used by `evaluate_rl_icassp.py`:
+Run the full ICASSP comparison batch used by `scripts/evaluation/evaluate_rl_icassp.py`:
 
 ```bash
 bash scripts/icassp_runs.sh
@@ -83,12 +83,12 @@ python src/main.py train .config/example_config.yaml
 - `src/main.py`: CLI entrypoint
 - `src/environments`: pFedMARL federated environment
 - `src/reinforcement_learning/td3`: TD3 training loop
-- `src/models/ae` and `src/models/ast`: supported model backbones
+- `src/models/ast`: retained model backbone
 - `src/data/dcase_task_2`: DCASE Task 2 dataset support
+- `scripts/evaluation/evaluate_rl_icassp.py`: ICASSP evaluation/plotting script
 
 ## Notes
 
 - `python src/main.py env ...` is the paper command path.
 - TensorBoard is enabled by default. MLflow remains optional.
-- `scripts/icassp_runs.sh` runs the comparison modes with the run names expected by `src/scripts/test/evaluate_rl_icassp.py`.
-- The code still accepts the legacy environment aliases `maddpg_global_local` and `maddpg_fed_sgd` for backward compatibility.
+- `scripts/icassp_runs.sh` runs the comparison modes with the run names expected by `scripts/evaluation/evaluate_rl_icassp.py`.

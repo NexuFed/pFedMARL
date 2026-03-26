@@ -1,11 +1,9 @@
-import pickle
 from pathlib import Path
 
 import lightning as L
 import torch
 import torch.nn.functional as F
 
-from algorithms.aggregator.weighted_aggregator import WeightedAggregator
 from components.client import Client
 from utils.logger import end_run
 
@@ -27,8 +25,6 @@ class Server(Device):
             self.logger_list = []
 
         self.init_trainer(enable_model_summary=self.enable_model_summary)
-
-        self.default_aggregator = WeightedAggregator()
 
         self.save_config()
 
@@ -77,7 +73,15 @@ class Server(Device):
     def aggregate_weighted_models(
         self, clients: list[Client], weights: list[dict[float]]
     ) -> dict:
-        server_model = self.default_aggregator.aggregate(clients, weights)
+        server_model = {}
+
+        for client, source_weight in zip(clients, weights):
+            for name, param in client.model.named_parameters():
+                if not param.requires_grad:
+                    continue
+                if name not in server_model:
+                    server_model[name] = torch.zeros_like(param)
+                server_model[name] += source_weight * param
 
         self.model.load_state_dict(server_model, strict=False)
 

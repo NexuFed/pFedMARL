@@ -13,8 +13,8 @@ RUNS=(
     "--override rl.environment_name=ditto --override rl.logger_config.run_name=td3_ditto_local_loss-rl --override logger.run_name=td3_ditto_local_loss --override rl.environment_config.ditto_manual=False --override rl.environment_config.single_ditto_round=True"
     "--override rl.environment_name=ditto --override rl.logger_config.run_name=ditto-rl --override logger.run_name=ditto --override rl.environment_config.ditto_lambda=0.5"
     "--override rl.environment_name=baseline --override rl.logger_config.run_name=baseline-rl --override logger.run_name=baseline"
-    "--override rl.environment_name=maddpg_fed_sgd --override rl.environment_config.max_global_steps=0 --override rl.logger_config.run_name=local-rl --override logger.run_name=local"
-    "--override rl.environment_name=maddpg_fed_sgd --override rl.environment_config.max_global_steps=150 --override rl.logger_config.run_name=fedavg-rl --override logger.run_name=fedavg"
+    "--override rl.environment_name=fedavg --override rl.environment_config.max_global_steps=0 --override rl.logger_config.run_name=local-rl --override logger.run_name=local"
+    "--override rl.environment_name=fedavg --override rl.environment_config.max_global_steps=150 --override rl.logger_config.run_name=fedavg-rl --override logger.run_name=fedavg"
 )
 
 COMMON_OVERRIDES=(

@@ -6,7 +6,6 @@ import numpy as np
 import torch
 from torch.utils.data import DataLoader, random_split
 
-from data.dali_loader.dali_numpy_external_loader import DaliNumpyExternalPipeline
 from data.dali_loader.dali_wav_loader import DaliAudioPipeline
 
 logger = logging.getLogger(__name__)
@@ -86,6 +85,7 @@ class SuperDataModule(L.LightningDataModule):
             }
 
         self.prepared = False
+        self.preprocessor = None
         self.features_per_file = 1
         self.sampler = []
         if weights_classes is not None:
@@ -182,8 +182,6 @@ class SuperDataModule(L.LightningDataModule):
 
         if sample_file_path.endswith(".wav"):
             pipeline_class = DaliAudioPipeline
-        elif sample_file_path.endswith(".npy"):
-            pipeline_class = DaliNumpyExternalPipeline
         else:
             logger.error(f"Unknown file format: {sample_file_path}")
             return None

@@ -93,3 +93,22 @@ class BaseClassificationHead(torch.nn.Module):
 
     def accuracy_forward(self, pred, y):
         return self.accuracy(pred, y)
+
+
+class AEClassificationHead(BaseClassificationHead):
+    def __init__(
+        self,
+        flattened_size,
+        *args,
+        hidden_dim=128,
+        **kwargs,
+    ):
+        super().__init__(flattened_size, *args, **kwargs)
+        self.latent_dim = flattened_size
+        self.hidden_dim = hidden_dim
+        self.classifier = torch.nn.Sequential(
+            torch.nn.Linear(self.latent_dim, out_features=hidden_dim),
+            torch.nn.ReLU(),
+            torch.nn.Linear(hidden_dim, out_features=self.num_classes),
+        )
+        self.apply(self._init_weights)

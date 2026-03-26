@@ -103,7 +103,7 @@ else:
     )
 
 # %%
-ROOT_PATH = Path(__file__).parents[3]
+ROOT_PATH = Path(__file__).parents[2]
 export_tex = True
 
 # %% Final ICASSPv12 setup used in the paper

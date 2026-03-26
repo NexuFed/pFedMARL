@@ -11,8 +11,8 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from models.ae.ae_layer import AEClassificationHead
 from models.base.feature.identity_feature import Identity
+from models.base.heads.classifier_head import AEClassificationHead
 from utils.tb_logger import plot_tb_reconstruction
 
 logger = logging.getLogger("model." + __name__)

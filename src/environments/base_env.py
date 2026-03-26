@@ -54,7 +54,7 @@ class BaseEnv(EnvBase):
         **kwargs,
     ):
         super().__init__(device=device, batch_size=batch_size)
-        if config is None and config_path is None:
+        if config is None and config_path is not None:
             config = parse_config(config_path)
         elif config is None and config_path is None:
             raise ValueError("Either config or config_path must be provided.")

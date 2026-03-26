@@ -4,7 +4,7 @@ from pathlib import Path
 from config.pydentic_definition import ConfigModel, parse_config
 from environments.baseline import BaselineEnv
 from environments.ditto import DittoEnv
-from environments.fed_sgd import FedSGDEnv
+from environments.fedavg_env import FedAvgEnv
 from environments.global_personal_env import GlobalLocalFederatedEnv
 from reinforcement_learning.td3.td3 import TD3Module
 from utils.lightning_utils import init_callbacks_plugins, init_seeds, init_trainer
@@ -34,8 +34,8 @@ def env_train(
             config=config,
             **config.rl.environment_config.model_dump(),
         )
-    elif type_to_run == "maddpg_fed_sgd":
-        env = FedSGDEnv.make_env(
+    elif type_to_run in {"fedavg", "maddpg_fed_sgd"}:
+        env = FedAvgEnv.make_env(
             config=config,
             **config.rl.environment_config.model_dump(),
         )
@@ -53,7 +53,7 @@ def env_train(
         raise ValueError(
             "Environment "
             f"{type_to_run} is not supported. Supported environments: "
-            "pfedmarl, maddpg_global_local, maddpg_fed_sgd, baseline, ditto."
+            "pfedmarl, fedavg, maddpg_global_local, maddpg_fed_sgd, baseline, ditto."
         )
 
     if config.rl.algorithm_name == "td3":

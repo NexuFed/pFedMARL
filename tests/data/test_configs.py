@@ -8,7 +8,7 @@ from models.ast.ast_module import ASTModel
 
 
 CONFIGS = sorted(Path(".config/fl_paper").glob("*/*.yaml"))
-EVALUATOR_PATH = Path("src/scripts/test/evaluate_rl_icassp.py")
+EVALUATOR_PATH = Path("scripts/evaluation/evaluate_rl_icassp.py")
 RUNNER_PATH = Path("scripts/icassp_runs.sh")
 
 

@@ -18,7 +18,7 @@ logger = logging.getLogger(__name__)
 logger.setLevel(logging.INFO)
 
 
-class FedSGDEnv(BaseFederatedEnv):
+class FedAvgEnv(BaseFederatedEnv):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
         self.observation_action_key = "batches"  # losses batches
