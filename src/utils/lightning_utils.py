@@ -4,6 +4,13 @@ import lightning as L
 import numpy as np
 import torch
 
+# import PyTorchProfiler
+from lightning.pytorch.profilers import (
+    AdvancedProfiler,
+    PyTorchProfiler,
+    SimpleProfiler,
+)
+
 
 def init_seeds(seed: int | None = None):
     # Setting the seed
@@ -20,17 +27,15 @@ def init_callbacks_plugins(
     extra_callbacks: list | None = None,
     extra_plugins: list | None = None,
     async_logging: bool = False,
-    verbose: bool = False,
-    client_id: str | None = None,
     model_checkpoint_path: str | None = None,
     save_model: bool = True,
-    has_logger: bool = True,
+    use_rich: bool = False,
 ):
-    callbacks = []
-    if has_logger:
-        callbacks.append(
-            L.pytorch.callbacks.LearningRateMonitor(logging_interval="epoch")
-        )
+    callbacks = [
+        # L.pytorch.callbacks.RichProgressBar(refresh_rate=1),
+        L.pytorch.callbacks.LearningRateMonitor(logging_interval="epoch"),
+        # L.pytorch.callbacks.EarlyStopping(monitor="val/loss", mode="min"),
+    ]
     if save_model:
         callbacks.append(
             L.pytorch.callbacks.ModelCheckpoint(
@@ -44,9 +49,10 @@ def init_callbacks_plugins(
                 verbose=False,
             )
         )
-    if verbose:
-        callbacks.append(L.pytorch.callbacks.RichProgressBar(refresh_rate=1))
-    if client_id is None and verbose:
+    if use_rich:
+        callbacks.append(
+            L.pytorch.callbacks.RichProgressBar(refresh_rate=1, leave=False)
+        )
         callbacks.append(L.pytorch.callbacks.RichModelSummary(max_depth=-1))
 
     callbacks.extend(extra_callbacks or [])
@@ -70,15 +76,35 @@ def init_trainer(
     callbacks: list, plugins: list, logger_list: list, devices: int, **kwargs
 ):
     extra_plugins = kwargs.pop("plugins", None)
+    if kwargs["profiler"] == "simple":
+        kwargs["profiler"] = SimpleProfiler()
+    elif kwargs["profiler"] == "advanced":
+        kwargs["profiler"] = AdvancedProfiler()
+    elif kwargs["profiler"] == "pytorch":
+        kwargs["profiler"] = PyTorchProfiler(
+            cpu=False,
+            with_flops=True,
+            with_stack=False,
+            # activities=[torch.profiler.ProfilerActivity.CUDA],
+            schedule=torch.profiler.schedule(wait=1, warmup=1, active=1, repeat=1),
+            sort_by_key="cuda_time_total",
+            dirpath="lightning_logs/profiler",
+            filename="rl" if "-rl" in logger_list[0].version else "device",
+            row_limit=-1,
+            export_to_chrome=False,
+        )
     plugins.extend(extra_plugins or [])
     trainer = L.Trainer(
         **kwargs,
+        # max_time="00:12:00:00", # 12 hours
         callbacks=callbacks,
         plugins=plugins,
         logger=logger_list,
         strategy="ddp_find_unused_parameters_true"
         if devices > 1 or devices == -1
         else "auto",
+        # min_epochs=30,
+        # enable_model_summary=False,
     )
 
     return trainer

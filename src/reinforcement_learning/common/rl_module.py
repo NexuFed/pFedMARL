@@ -10,14 +10,13 @@ import copy
 import logging
 
 import lightning as L
-import optuna
 import torch
 import tqdm
 from lightning.pytorch.utilities import grad_norm
 from torchrl.data.replay_buffers import TensorDictReplayBuffer
 from torchrl.envs import AsyncEnvPool, EnvBase
 
-from environment.base_env import BaseEnv
+from environments.base_env import BaseEnv
 from utils.logger import flatten_dict
 
 from .storage import ReplayBufferDataset, append_replay_buffer, make_collector
@@ -78,11 +77,8 @@ class DRLModule(L.LightningModule):
         # TODO: Create train and eval env to use validation
         # https://github.com/XuehaiPan/torchrl/blob/6d030c9ec1db72c252a23dff04dcad2a553678d2/examples/td3/td3.py#L335C9-L340C14
 
-    def _has_experiment_logger(self) -> bool:
-        return len(self.loggers) > 0 and hasattr(self.loggers[0], "experiment")
-
     def on_fit_start(self):
-        if hasattr(self.env, "plot_class_distribution") and self._has_experiment_logger():
+        if hasattr(self.env, "plot_class_distribution"):
             fig = self.env.plot_class_distribution()
             self.loggers[0].experiment.add_figure(
                 "class_distribution", fig, self.global_step
@@ -155,8 +151,9 @@ class DRLModule(L.LightningModule):
                     if batch["next"][group]["reward"].isnan().any():
                         logger.error("Nan in reward for group %s", group)
                         if group == "client":
-                            raise optuna.exceptions.TrialPruned()
-                            # self.trainer.should_stop = True
+                            raise ValueError(
+                                f"NaN reward encountered for group {group}"
+                            )
                         else:
                             batch["next"][group]["reward"] = -100 * torch.ones_like(
                                 batch["next"][group]["reward"]
@@ -173,13 +170,11 @@ class DRLModule(L.LightningModule):
         hparam_dict = flatten_dict(self.hparams)
         metric_dict = flatten_dict(results, prefix="hp/")
 
-        if self.logger is not None:
-            self.logger.log_hyperparams(
-                hparam_dict,
-                metrics=metric_dict,
-            )
-        if self._has_experiment_logger():
-            self.loggers[0].experiment.add_scalar("hp_metric", results[hp_metric_name])
+        self.logger.log_hyperparams(
+            hparam_dict,
+            metrics=metric_dict,
+        )
+        self.loggers[0].experiment.add_scalar("hp_metric", results[hp_metric_name])
 
     def log_results_dict(self, dict: dict[str, torch.Tensor], prefix=""):
         for key, value in dict.items():
@@ -187,8 +182,7 @@ class DRLModule(L.LightningModule):
             try:
                 self.log(key, value)
             except Exception:
-                if self._has_experiment_logger():
-                    self.loggers[0].experiment.add_scalar(key, value)
+                self.loggers[0].experiment.add_scalar(key, value)
 
     def log_environment(self, group_data, group):
         if not hasattr(self.env, "get_observation_dict"):

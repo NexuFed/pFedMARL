@@ -31,6 +31,7 @@ class FeatureAugmentationModel(BaseModel):
     time: TimeAugmentationModel = TimeAugmentationModel()
 
 
+# Used
 class FeatureModel(BaseModel):
     sr: int = 16000
     n_mels: int = 128
@@ -44,6 +45,6 @@ class FeatureModel(BaseModel):
     win_length: Union[int, None] = None
     channel: int = 1
     power: float = 2.0
-    mel_scale: str = "slaney"
+    mel_scale: str = "slaney"  # 'htk' or 'slaney'
     audio_params: AudioParams = AudioParams()
     augmentation: FeatureAugmentationModel = FeatureAugmentationModel()

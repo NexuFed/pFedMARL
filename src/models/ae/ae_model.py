@@ -18,15 +18,10 @@ class AEModel(BaseModel):
     ):
         super().__init__(**kwargs)
 
-        self.save_hyperparameters()
-
         # Autoencoder Network
         self.model = AutoEncoder(input_dim=self.input_dim, **self.module_params)
 
-        self.feature_extractor = self.get_feature_extractor(
-            feature_extractor_config=self.feature_extractor_config
-        )
-        pass
+        self.init_classification_heads(self.model.latent_dim)
 
     @classmethod
     def get_feature_extractor(cls, feature_extractor_config: dict | None) -> nn.Module:

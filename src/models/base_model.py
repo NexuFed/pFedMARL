@@ -4,7 +4,6 @@ import logging
 import os
 import tempfile
 from pathlib import Path
-from typing import Any
 
 import lightning as L
 import numpy as np
@@ -12,7 +11,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from config.addons_model import AddonsModel
 from models.ae.ae_layer import AEClassificationHead
 from models.base.feature.identity_feature import Identity
 from utils.tb_logger import plot_tb_reconstruction
@@ -35,7 +33,7 @@ class BaseModel(L.LightningModule):
         log_projector: bool = False,
         classifiers: dict = None,
         feature_extractor_config: dict = None,
-        addon_algorithms: list[dict[str, Any]] | None = None,
+        addon_algorithms: list[dict] | None = None,
         label_names: list[str] | None = None,
         reduce_test_samples: bool = False,
         use_preprocessing: bool = False,
@@ -96,11 +94,7 @@ class BaseModel(L.LightningModule):
             for classifier in self.classifiers:
                 self.latent_labels[classifier["label_name"]] = np.array([])
 
-        addon_algorithms = addon_algorithms or []
-        self.addon_algorithms = [
-            algorithm.get_class_object()(**algorithm.model_dump())
-            for algorithm in AddonsModel(**addon_algorithms).algorithms
-        ]
+        self.addon_algorithms = []
         self.reduce_test_samples = reduce_test_samples
 
         self.model = None
@@ -135,6 +129,8 @@ class BaseModel(L.LightningModule):
             self.trainer.fit_loop.epoch_loop.manual_optimization.optim_step_progress.total.completed = value
             self.trainer.fit_loop.epoch_loop.automatic_optimization.optim_progress.optimizer.step.total.completed = value
             self.trainer.fit_loop.epoch_loop._batches_that_stepped = value
+            # self.trainer.fit_loop.epoch_loop.total_batch_idx = value - 1
+            # self.trainer.fit_loop.epoch_loop.batch_progress.current.ready
         except RuntimeError:
             self._global_step = value
 
@@ -269,7 +265,6 @@ class BaseModel(L.LightningModule):
         feature_extractor = feature_extractor.to(x.device)
         x = x.unsqueeze(0)
         x, _ = feature_extractor(x)
-        x = x.squeeze(0)
         return x.shape
 
     def forward(self, x, y=None):
@@ -378,7 +373,7 @@ class BaseModel(L.LightningModule):
                 on_step=False,
                 on_epoch=True,
                 prog_bar=False,
-                logger=self.enable_logging,
+                logger=True,
                 batch_size=self.batch_size,
                 sync_dist=True,
                 add_dataloader_idx=False,
@@ -390,7 +385,7 @@ class BaseModel(L.LightningModule):
                 on_step=False,
                 on_epoch=True,
                 prog_bar=False,
-                logger=self.enable_logging,
+                logger=True,
                 batch_size=self.batch_size,
                 sync_dist=True,
                 add_dataloader_idx=False,
@@ -402,7 +397,7 @@ class BaseModel(L.LightningModule):
             on_step=True if log_type == "train" else False,
             on_epoch=True,
             prog_bar=True,
-            logger=self.enable_logging,
+            logger=True,
             batch_size=self.batch_size,
             sync_dist=True,
             add_dataloader_idx=True if log_type == "test" else False,
@@ -415,7 +410,7 @@ class BaseModel(L.LightningModule):
                 on_step=False,
                 on_epoch=True,
                 prog_bar=False if log_type == "train" else True,
-                logger=self.enable_logging,
+                logger=True,
                 batch_size=self.batch_size,
                 sync_dist=True,
             )
@@ -432,7 +427,7 @@ class BaseModel(L.LightningModule):
                 on_step=False,
                 on_epoch=True,
                 prog_bar=False,
-                logger=self.enable_logging,
+                logger=True,
                 batch_size=self.batch_size,
                 sync_dist=True,
             )
@@ -445,7 +440,7 @@ class BaseModel(L.LightningModule):
                     on_step=False,
                     on_epoch=True,
                     prog_bar=False if log_type == "train" else True,
-                    logger=self.enable_logging,
+                    logger=True,
                     batch_size=self.batch_size,
                     sync_dist=True,
                 )
@@ -498,7 +493,13 @@ class BaseModel(L.LightningModule):
 
     def validation_step(self, batch, batch_idx):
         x, y = batch
-        x_vec, y_vec = self.feature_forward(x, y, shuffle=False)
+
+        x, y = self.augment_forward(x, y, self.use_preprocessing)
+
+        x_vec, y_vec = self.feature_forward(x, y, shuffle=True)
+
+        if not self.use_preprocessing:
+            x_vec, y_vec = self.augment_forward(x_vec, y_vec, feature=True)
 
         x_vec, z, mask, preds = self.forward(x_vec, y_vec)
         x_hat = preds[0]
@@ -540,7 +541,7 @@ class BaseModel(L.LightningModule):
 
         x, y = batch
 
-        x_vec, y_vec = self.feature_forward(x, y, shuffle=False)
+        x_vec, y_vec = self.feature_forward(x, y, shuffle=True)
 
         x_vec, z, mask, preds = self.forward(x_vec, y_vec)
         x_hat = preds[0]
@@ -550,7 +551,7 @@ class BaseModel(L.LightningModule):
 
         acc_separate = self.accuracy_forward(preds[1:], y_vec)
 
-        # Save for anomaly detection
+        # Save latent features and reconstruction errors for later evaluation.
         first_dim = 1 if y[0].ndim == 1 else x.size(0)
 
         latent_feature = z.view(first_dim, -1, *list(z.shape[1:])).cpu().numpy()
@@ -702,22 +703,20 @@ class BaseModel(L.LightningModule):
         x, y = batch
 
         x_vec, y_vec = self.feature_forward(x, y, shuffle=False)
-        x_vec, z, mask, preds = self.forward(x_vec, y_vec)
+        x_vec, z, preds = self.forward(x_vec, y_vec)
 
         first_dim = 1 if y[0].ndim == 1 else x.size(0)
 
         new_shape = first_dim, -1, *list(x_vec.shape[1:])
         x_vec = x_vec.reshape(new_shape)
         z = z.view(first_dim, -1, z.size(-1)).cpu()  # .numpy()
-        if mask is not None:
-            mask = mask.view(new_shape).cpu()
         preds[0] = preds[0].view(new_shape).cpu()
         preds[1:] = [
             pred.view(first_dim, -1, pred.size(-1)).cpu() for pred in preds[1:]
         ]
         y_vec = [y.view(first_dim, -1).cpu() for y in y_vec]
 
-        return (x_vec, z, mask, preds), y_vec
+        return (x_vec, z, None, preds), y_vec
 
     def configure_optimizers(self):
         raise NotImplementedError

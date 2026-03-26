@@ -42,7 +42,7 @@ class ReconstructionHead(nn.Module):
 
         # Pass through the reconstruction head
         x = self.reconstruction(x)
-
+        
         # Assuming x has shape [B, L, E]
         B, L, E = x.shape
         # Reshape to (B, H, W, E)
@@ -58,14 +58,14 @@ class ReconstructionHead(nn.Module):
         x = self.decoder(x)
 
         return x
-
+    
     def _init_weights(self, m):
         if isinstance(m, nn.Linear):
             # we use xavier_uniform following official JAX ViT:
             torch.nn.init.xavier_uniform_(m.weight)
             if isinstance(m, nn.Linear) and m.bias is not None:
                 nn.init.constant_(m.bias, 0.0)
-
+        
         elif isinstance(m, nn.Conv2d):
             # NOTE conv was left to pytorch default in my original init
             nn.init.xavier_uniform_(m.weight)
@@ -103,14 +103,14 @@ class ClassificationHead(nn.Module):
         logits = self.classifier(x)  # Resulting shape will be [B, num_classes]
 
         return logits
-
+    
     def _init_weights(self, m):
         if isinstance(m, nn.Linear):
             # we use xavier_uniform following official JAX ViT:
             torch.nn.init.xavier_uniform_(m.weight)
             if isinstance(m, nn.Linear) and m.bias is not None:
                 nn.init.constant_(m.bias, 0.0)
-
+        
         elif isinstance(m, nn.Conv2d):
             # NOTE conv was left to pytorch default in my original init
             nn.init.xavier_uniform_(m.weight)

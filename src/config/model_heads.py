@@ -11,5 +11,8 @@ class ClassifierModel(BaseModel):
 
 class HeadModel(BaseModel):
     classifiers: list[ClassifierModel] = [
-        ClassifierModel(label_name="class"),
+        ClassifierModel(label_name="machine"),
+        # ClassifierModel(
+        #     label_name="class_logits", label_index=1, num_classes=8, multi_label=True
+        # ),
     ]

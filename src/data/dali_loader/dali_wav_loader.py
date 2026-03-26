@@ -1,3 +1,4 @@
+import os
 from typing import List
 
 import lightning as pl
@@ -161,8 +162,11 @@ def DaliAudioPipeline(
         random_crop_size (float, optional): Length of slice in seconds that is cut out randomly from the audio file. Defaults to None.
         start_sec (float, optional): Start time in seconds to set an offset from where on the audio should be used. Defaults to None.
     """
+    if num_threads == 0:
+        num_threads = 1
+    if num_threads < 0:
+        num_threads = torch.multiprocessing.cpu_count()
 
-    num_threads = num_threads if num_threads > 0 else torch.multiprocessing.cpu_count()
     device_id = local_rank
     shard_id = global_rank
     num_shards = world_size
@@ -183,7 +187,7 @@ def DaliAudioPipeline(
         num_shards=num_shards,
         rnd_crop_size=random_crop_size,
         start_sec=start_sec,
-        prefetch_queue_depth=prefetch_factor if prefetch_factor is not None else 2,
+        prefetch_queue_depth=prefetch_factor if prefetch_factor is not None else 1,
         **kwargs,
     )
     pipeline.build()
@@ -224,3 +228,55 @@ class WavDataModule(pl.LightningDataModule):
         )
 
         return dali_iterator
+
+
+# Example usage with PyTorch Lightning DataModule
+if __name__ == "__main__":
+    from pathlib import Path
+
+    from tqdm.auto import tqdm
+
+    current_dir = Path(__file__).resolve().parent
+
+    # A list of paths to WAV files
+    file_list = [
+        str(f) for f in Path("/mnt/nfs/datasets/audioset/eval/Speech").glob("*.wav")
+    ]
+    label_lists = [[0, 1] * len(file_list)]  # A list of labels for each file
+
+    batch_size = 256
+
+    target_sr = 16000
+    target_length = 10
+
+    num_threads = os.cpu_count()
+    shuffle = True
+    device_id = torch.cuda.current_device() if torch.cuda.is_available() else -1
+    num_gpus = torch.cuda.device_count()
+
+    dali_iterator = DaliAudioPipeline(
+        files=file_list,
+        labels=label_lists,
+        batch_size=batch_size,
+        target_sr=target_sr,
+        target_length=target_length,
+        num_threads=num_threads,
+        shuffle=shuffle,
+        local_rank=device_id,
+        global_rank=device_id,
+        world_size=num_gpus,
+        random_crop_size=3.14315,
+        start_sec=None,
+    )
+
+    # Iterate over the DataLoader
+    for epoch in range(5):
+        for batch_idx, batch in enumerate(
+            tqdm(dali_iterator, total=len(dali_iterator), desc=f"Epoch {epoch}")
+        ):
+            audio = batch[0]
+            label = batch[1]
+
+            if epoch == 0 and batch_idx == 0:
+                print(f"audio: {audio.shape}, label: {label.shape}")
+                print(f"Device: {audio.device}, {label.device}")

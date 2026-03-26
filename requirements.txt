@@ -1,45 +1,51 @@
-# PyTorch
---extra-index-url https://download.pytorch.org/whl/nightly/cu128
---pre torch
---pre torchaudio
---pre torchvision
-torchinfo
-torchmetrics
+# Core training stack
+torch
+torchvision
+torchaudio
+torchcodec
 lightning[extra]
-kornia
+torchmetrics
+torchinfo
+
+# RL stack
 gymnasium
 tensordict-nightly
 torchrl-nightly
-vmas
 
-# Experiment logging
+# Models and features
+kornia
+timm
+einops
+
+# Data and preprocessing
+numpy>=2.0.0
+pandas
+PyYAML
+scikit-learn
+librosa
+fasteners
+
+# Logging and CLI
 tensorboard
-# tb-nightly # For Numpy v2
-torch-tb-profiler
+mlflow
 tbparse
-
-# Data processing
-nvidia-pyindex
-nvidia-dali-cuda120
-nvidia-dlprof[pytorch] # dlprof <args> [training_script.py]
-
-# Data CPU processing
-numpy >= 2.0.0
-
-# Plotting
 matplotlib
-seaborn
-plotly
-ipympl
-adjustText 
-
-# Pretty printing
 tqdm
-typer
-jupyter
 rich
+typer
 
-# Data and code validation
-mypy
+# Configuration and validation
 pydantic
 pydantic-yaml
+pytest
+mypy
+
+# System information
+psutil
+GPUtil
+distro
+py-cpuinfo
+
+# Optional but recommended for the original GPU data path
+nvidia-pyindex
+nvidia-dali-cuda120

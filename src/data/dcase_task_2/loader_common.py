@@ -27,29 +27,28 @@ import librosa.feature
 import numpy as np
 import yaml
 
-from data.dcase_task_2.rename_eval_wav import copy_wav as rename_wav
+from .rename_eval_wav import EVAL_DATA_LIST_PATH
+from .rename_eval_wav import copy_wav as rename_wav
 
 ########################################################################
 
-logging.basicConfig()
-logger = logging.getLogger(__name__)
-logger.setLevel(logging.WARNING)
+logger = logging.getLogger("data." + __name__)
 
 
 ########################################################################
 # setup STD I/O
 ########################################################################
 """
-Standard output is logged in "baseline.log".
+Utility helpers adapted for the DCASE Task 2 download and metadata flow.
 """
-import logging
+# import logging
 
-logging.basicConfig(level=logging.DEBUG, filename="baseline.log")
-logger = logging.getLogger(" ")
-handler = logging.StreamHandler()
-formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
-handler.setFormatter(formatter)
-logger.addHandler(handler)
+# logging.basicConfig(level=logging.DEBUG, filename="dcase_task2.log")
+# logger = logging.getLogger(" ")
+# handler = logging.StreamHandler()
+# formatter = logging.Formatter("%(asctime)s - %(levelname)s - %(message)s")
+# handler.setFormatter(formatter)
+# logger.addHandler(handler)
 
 
 ########################################################################
@@ -65,6 +64,7 @@ __versions__ = "1.0.0"
 ########################################################################
 # download dataset parameter
 ########################################################################
+GITHUB_FOLDER = "https://raw.githubusercontent.com/nttcslab/dcase2023_task2_baseline_ae/main/datasets"
 DOWNLOAD_PATH_YAML_DICT = {
     "DCASE2025T2": "meta/download_path_2025.yaml",
     "DCASE2024T2": "meta/download_path_2024.yaml",
@@ -78,7 +78,7 @@ DOWNLOAD_PATH_YAML_DICT = {
 # load parameter.yaml
 ########################################################################
 # def yaml_load():
-#     with open("baseline.yaml") as stream:
+#     with open("config.yaml") as stream:
 #         param = yaml.safe_load(stream)
 #     return param
 
@@ -192,10 +192,10 @@ def select_dirs(param, mode):
                 load base directory list of eval_data
     """
     if mode:
-        logger.info("load_directory <- development")
+        logger.debug("load_directory <- development")
         query = os.path.abspath("{base}/*".format(base=param["dev_directory"]))
     else:
-        logger.info("load_directory <- evaluation")
+        logger.debug("load_directory <- evaluation")
         query = os.path.abspath("{base}/*".format(base=param["eval_directory"]))
     dirs = sorted(glob.glob(query))
     dirs = [f for f in dirs if os.path.isdir(f)]
@@ -283,7 +283,7 @@ def file_list_generator(
             files : list [ str ]
                 audio file list
     """
-    logger.info("target_dir : {}".format(target_dir + "_" + section_name))
+    logger.debug("target_dir : {}".format(target_dir + "_" + section_name))
     condition_array = np.eye(len(unique_section_names))
 
     # development
@@ -339,10 +339,10 @@ def file_list_generator(
         files = np.concatenate((normal_files, anomaly_files), axis=0)
         labels = np.concatenate((normal_labels, anomaly_labels), axis=0)
 
-        logger.info("#files : {num}".format(num=len(files)))
+        logger.debug("#files : {num}".format(num=len(files)))
         if len(files) == 0:
             logger.exception("no_wav_file!!")
-        logger.info("\n========================================")
+        logger.debug("\n========================================")
 
     # evaluation
     else:
@@ -363,10 +363,10 @@ def file_list_generator(
             normal_files = sorted(glob.glob(query))
             labels = np.zeros(len(normal_files))
 
-        logger.info("#files : {num}".format(num=len(files)))
+        logger.debug("#files : {num}".format(num=len(files)))
         if len(files) == 0:
             logger.exception("no_wav_file!!")
-        logger.info("\n=========================================")
+        logger.debug("\n=========================================")
 
     condition = []
     for _, file in enumerate(files):
@@ -396,6 +396,29 @@ def download_raw_data(target_dir, dir_name, machine_type, data_type, dataset, ro
     root_dir = Path(__file__).resolve().parents[0]
     download_path_yaml = root_dir / download_path_yaml
 
+    if not download_path_yaml.is_file():
+        # wget from original repository
+        file_name = f"{GITHUB_FOLDER}/{download_path_yaml.name}"
+        logger.info(f"Downloading {file_name} to {download_path_yaml}")
+        urllib.request.urlretrieve(file_name, download_path_yaml)
+
+    eval_data_list_file = EVAL_DATA_LIST_PATH.get(dataset, None)
+    if eval_data_list_file:
+        eval_data_list_file = Path(eval_data_list_file)
+        if not eval_data_list_file.is_file():
+            file_name = f"{GITHUB_FOLDER}/{eval_data_list_file.name}"
+            logger.info(f"Downloading {file_name} to {eval_data_list_file}")
+            urllib.request.urlretrieve(file_name, eval_data_list_file)
+
+    machine_type_yaml = YAML_PATH.get(dataset + "_" + data_type, None)
+    if machine_type_yaml:
+        machine_type_yaml = Path(machine_type_yaml)
+        machine_type_yaml_path = root_dir / machine_type_yaml
+        if not machine_type_yaml_path.is_file():
+            file_name = f"{GITHUB_FOLDER}/{machine_type_yaml.name}"
+            logger.info(f"Downloading {file_name} to {machine_type_yaml_path}")
+            urllib.request.urlretrieve(file_name, machine_type_yaml_path)
+
     with open(download_path_yaml, "r") as f:
         file_url = yaml.safe_load(f)[dataset]
 
@@ -403,7 +426,7 @@ def download_raw_data(target_dir, dir_name, machine_type, data_type, dataset, ro
     if os.path.exists(f"{target_dir}/{dir_name}") and not os.path.isfile(
         lock_file_path
     ):
-        logger.info(f"{target_dir}/{dir_name} is already downloaded")
+        logger.debug(f"{target_dir}/{dir_name} is already downloaded")
         return
     logger.info(f"{target_dir}/{dir_name} is not directory.\nperform dataset download.")
 
@@ -411,11 +434,11 @@ def download_raw_data(target_dir, dir_name, machine_type, data_type, dataset, ro
     try:
         lock.acquire_write_lock()
     except:
-        logger.info(f"{target_dir}/{dir_name} is already downloaded")
+        logger.debug(f"{target_dir}/{dir_name} is already downloaded")
         return
 
     if os.path.exists(f"{target_dir}/{dir_name}"):
-        logger.info(f"{target_dir}/{dir_name} is already downloaded")
+        logger.debug(f"{target_dir}/{dir_name} is already downloaded")
         release_write_lock(
             lock=lock,
             lock_file_path=lock_file_path,

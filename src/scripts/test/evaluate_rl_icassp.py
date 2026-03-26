@@ -12,7 +12,6 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 from cycler import cycler
-from grpc import server
 from mpl_toolkits.axes_grid1.inset_locator import mark_inset
 
 # import seaborn as sns
@@ -25,8 +24,8 @@ root_path = current_path.parents[2]
 sys.path.append(str(root_path))
 
 import utils.plot_functions as plot_functions
-from federated_learning.data_creator import DataCreator
-from config.config_model import Config, parse_config
+from components.data_creator import DataCreator
+from config.pydentic_definition import ConfigModel, parse_config
 
 # %% Init logging
 logging.basicConfig(level=logging.INFO)
@@ -107,88 +106,8 @@ else:
 ROOT_PATH = Path(__file__).parents[3]
 export_tex = True
 
-# %%
+# %% Final ICASSPv12 setup used in the paper
 CONFIG_PATH = ROOT_PATH / ".config" / "fl_paper"
-
-# EXPERIMENT_NAME = "ICASSPv2-50epochs-15clients-50rounds"
-EXPERIMENT_NAME = "ICASSPv2-100epochs-35clients-100rounds"
-# EXPERIMENT_NAME = "ICASSPv2-200epochs-35clients-200rounds"
-# EXPERIMENT_NAME = "ICASSPv2-200epochs-50clients-200rounds"
-# EXPERIMENT_NAME = "ICASSPv3-50rounds"
-experiments = {
-    "quantity_skew": CONFIG_PATH / "004" / "001_14_qs_ast.yaml",
-    "label_skew": CONFIG_PATH / "004" / "002_14_ls_ast.yaml",
-    "cluster_skew": CONFIG_PATH / "004" / "003_14_cs_ast.yaml",
-}
-
-EXPERIMENT_NAME = "ICASSPv7-adversarial-100rounds"
-# EXPERIMENT_NAME = "ICASSPv6-adversarial-feature-100rounds"
-# EXPERIMENT_NAME = "ICASSPv5-adversarial-feature-50rounds"
-experiments = {
-    "quantity_skew": CONFIG_PATH / "006" / "001_14_qs_tinyast.yaml",
-    "label_skew": CONFIG_PATH / "006" / "002_14_ls_tinyast.yaml",
-    "cluster_skew": CONFIG_PATH / "006" / "003_14_cs_tinyast.yaml",
-}
-
-EXPERIMENT_NAME = "ICASSPv8-adversarial-feature"
-# EXPERIMENT_NAME = "ICASSPv8-adversarial"
-EXPERIMENTS = {
-    "quantity_skew": CONFIG_PATH / "007" / "14_qs_tinyast.yaml",
-    "label_skew": CONFIG_PATH / "007" / "14_ls_tinyast.yaml",
-    "cluster_skew": CONFIG_PATH / "007" / "14_cs_tinyast.yaml",
-}
-ADVERSARIAL_CLIENTS = [1, 10]
-
-EXPERIMENT_NAME = "ICASSPv9-adversarial-feature"
-# EXPERIMENT_NAME = "ICASSPv9-adversarial-weight-0.2"
-EXPERIMENT_POST_NAME = "_14"
-EXPERIMENT_POST_NAME = ""
-EXPERIMENTS = {
-    # "label_skew": CONFIG_PATH / "debug_qs_ast.yaml",
-    # "label_skew": CONFIG_PATH / "tune_ls_tinyast.yaml",
-    "quantity_skew": CONFIG_PATH / "009" / "05_qs_ast.yaml",
-    "label_skew": CONFIG_PATH / "009" / "05_ls_ast.yaml",
-    "cluster_skew": CONFIG_PATH / "009" / "05_cs_ast.yaml",
-    # "quantity_skew": CONFIG_PATH / "009" / "14_qs_tinyast.yaml",
-    # "label_skew": CONFIG_PATH / "009" / "14_ls_tinyast.yaml",
-    # "cluster_skew": CONFIG_PATH / "009" / "14_cs_tinyast.yaml",
-}
-
-EXPERIMENT_NAME = "ICASSP_Debug_v1"
-EXPERIMENT_NAME = "ICASSP_Debug_v2"
-EXPERIMENT_POST_NAME = ""
-EXPERIMENTS = {
-    "label_skew": CONFIG_PATH / "debug_qs_ast.yaml",
-}
-
-EXPERIMENT_NAME = "ICASSPv11"
-EXPERIMENT_POST_NAME = "_weight"
-EXPERIMENTS = {
-    "quantity_skew": CONFIG_PATH / "011" / "07_qs_ast_w.yaml",
-    "label_skew": CONFIG_PATH / "011" / "07_ls_ast_w.yaml",
-    "cluster_skew": CONFIG_PATH / "011" / "07_cs_ast_w.yaml",
-}
-EXPERIMENT_POST_NAME = "_feature"
-EXPERIMENTS = {
-    "quantity_skew": CONFIG_PATH / "011" / "07_qs_ast_f.yaml",
-    "label_skew": CONFIG_PATH / "011" / "07_ls_ast_f.yaml",
-    "cluster_skew": CONFIG_PATH / "011" / "07_cs_ast_f.yaml",
-}
-EXPERIMENT_POST_NAME = "_250epoch"
-EXPERIMENTS = {
-    # "quantity_skew": CONFIG_PATH / "07_qs_ast_f.yaml",
-    "weight": CONFIG_PATH / "011" / "07_cs_ast_w_250.yaml",
-    "feature": CONFIG_PATH / "011" / "07_cs_ast_f_250.yaml",
-}
-EXPERIMENT_POST_NAME = "_14"
-EXPERIMENTS = {
-    "quantity_skew": CONFIG_PATH / "011" / "14_qs_tinyast_w.yaml",
-    "label_skew": CONFIG_PATH / "011" / "14_ls_tinyast_w.yaml",
-    "cluster_skew": CONFIG_PATH / "011" / "14_cs_tinyast_w.yaml",
-}
-
-EXPERIMENT_NAME = "ICASSPv12_weight"
-EXPERIMENT_NAME = "ICASSPv12_feature"
 EXPERIMENT_NAME = "ICASSPv12_no"
 EXPERIMENT_POST_NAME = "_v3"
 EXPERIMENTS = {
@@ -196,6 +115,7 @@ EXPERIMENTS = {
     "label_skew": CONFIG_PATH / "012" / "14_ls_tinyast_w.yaml",
     "cluster_skew": CONFIG_PATH / "012" / "14_cs_tinyast_w.yaml",
 }
+
 
 LOAD_PICKLE = True
 ADVERSARIAL_CLIENTS = set()
@@ -262,7 +182,7 @@ for name, config_path in EXPERIMENTS.items():
         EXPERIMENTS[name][environment.name] = env_config_path
 
 # %% Load data
-configs: dict[str, Config] = {}
+configs: dict[str, ConfigModel] = {}
 tb_data: dict[str, dict[str, dict[str, pd.DataFrame]]] = {}
 
 for exp_idx, (experiment, config_files) in enumerate(EXPERIMENTS.items()):
@@ -878,7 +798,7 @@ fig, axs = plt.subplots(
 for j, environment in enumerate(Environment):
     for i, experiment in enumerate(Experiment):
         try:
-            config: Config = configs[experiment.value][environment.name]
+            config: ConfigModel = configs[experiment.value][environment.name]
         except KeyError:
             logger.error(
                 f"Config for {experiment.name} {environment.name} not found. Skipping."
@@ -1458,7 +1378,7 @@ def create_round_plot(
     ymin=10,
     ymax=100,
     xlabel=r'Round \$\tau\$',
-    ylabel=r'MSE',
+    ylabel=r'MSE', 
     title=None,
     indicate_std=False,
     zoom=False,
@@ -1731,7 +1651,7 @@ for exp_idx, experiment in enumerate(Experiment):
             # legend=False if exp_idx != 0 else True,
             legend=True,
             xlabel=None
-            if exp_idx != len(experiments) - 1
+            if exp_idx != len(EXPERIMENTS) - 1
             else r"Communication round \$\tau\$",
             ymin=0.0,
             ymax=1.0,

@@ -5,7 +5,7 @@ import torchmetrics.classification
 
 class ConvertToIntAndNLLLoss(torch.nn.Module):
     def __init__(self, weight=None):
-        super().__init__()
+        super(ConvertToIntAndNLLLoss, self).__init__()
         self.loss_fn = torch.nn.NLLLoss(weight=weight, ignore_index=-1)
 
     def forward(self, input, target):
@@ -24,12 +24,13 @@ class BaseClassificationHead(torch.nn.Module):
         use_activation=True,
         **kwargs,
     ):
-        super().__init__()
+        super(BaseClassificationHead, self).__init__()
         self.flattened_size = flattened_size
         self.num_classes = num_classes
         self.dropout = dropout
         self.use_activation = use_activation
 
+        # Define the model head for classification
         self.classifier = torch.nn.Sequential()
 
         if multi_label:
@@ -57,24 +58,35 @@ class BaseClassificationHead(torch.nn.Module):
                 num_classes=num_classes
             )
 
-    def _init_weights(self, module):
-        if isinstance(module, torch.nn.Linear):
-            torch.nn.init.xavier_uniform_(module.weight)
-            if module.bias is not None:
-                torch.nn.init.constant_(module.bias, 0.0)
-        elif isinstance(module, torch.nn.Conv2d):
-            torch.nn.init.xavier_uniform_(module.weight)
-            if module.bias is not None:
-                torch.nn.init.constant_(module.bias, 0.0)
+        # self.apply(self._init_weights)
+
+    def _init_weights(self, m):
+        if isinstance(m, torch.nn.Linear):
+            # we use xavier_uniform following official JAX ViT:
+            torch.nn.init.xavier_uniform_(m.weight)
+            if isinstance(m, torch.nn.Linear) and m.bias is not None:
+                torch.nn.init.constant_(m.bias, 0.0)
+
+        elif isinstance(m, torch.nn.Conv2d):
+            # NOTE conv was left to pytorch default in my original init
+            torch.nn.init.xavier_uniform_(m.weight)
+            if m.bias is not None:
+                torch.nn.init.constant_(m.bias, 0.0)
+
         elif isinstance(
-            module, (torch.nn.LayerNorm, torch.nn.GroupNorm, torch.nn.BatchNorm2d)
+            m, (torch.nn.LayerNorm, torch.nn.GroupNorm, torch.nn.BatchNorm2d)
         ):
-            torch.nn.init.constant_(module.bias, 0.0)
-            torch.nn.init.constant_(module.weight, 1.0)
+            torch.nn.init.constant_(m.bias, 0.0)
+            torch.nn.init.constant_(m.weight, 1.0)
 
     def forward(self, x):
-        y = self.classifier(x)
-        return self.output(y)
+        # Assuming x has shape [B, E]
+
+        # Pass through the fully connected layer
+        y = self.classifier(x)  # Resulting shape will be [B, num_classes]
+        y = self.output(y)
+
+        return y
 
     def loss_forward(self, pred, y):
         return self.loss(pred, y.to(dtype=torch.int))

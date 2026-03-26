@@ -2,6 +2,9 @@
     "python.defaultInterpreterPath": "/env/bin/python",
     "python.analysis.indexing": true,
     "python.analysis.autoImportCompletions": true,
+    "python.analysis.extraPaths": [
+        "${workspaceFolder}/src",
+    ],
     "[python]": {
         "editor.defaultFormatter": "charliermarsh.ruff",
         "editor.formatOnSave": true,
@@ -10,8 +13,24 @@
             "source.organizeImports": "explicit",
         },
     },
+    "ruff.configuration": {
+        "lint": {
+          "unfixable": ["F401"]
+        }
+    },
     "cSpell.words": [
         "DCASE",
+        "keepdim",
+        "ndarray",
+        "wavs"
     ],
     "mypy-type-checker.cwd": "${workspaceFolder}/src",
+    "python.testing.pytestArgs": [
+        "${workspaceFolder}/tests"
+    ],
+    "python.testing.unittestEnabled": false,
+    "python.testing.pytestEnabled": true,
+    "python-envs.defaultEnvManager": "ms-python.python:venv",
+    "python-envs.defaultPackageManager": "ms-python.python:pip",
+    "python-envs.pythonProjects": []
 }

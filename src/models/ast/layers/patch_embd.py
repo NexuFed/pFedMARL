@@ -22,9 +22,9 @@ from timm.models.vision_transformer import PatchEmbed
 def to_2tuple(x):
     if isinstance(x, int):
         return (x, x)
-
+    
 logger = logging.getLogger(__name__)
-
+    
 
 class PatchEmbedding(nn.Module):
     def __init__(
@@ -41,9 +41,9 @@ class PatchEmbedding(nn.Module):
         self.patch_size = patch_size
         self.in_chans = in_chans
         self.embed_dim = embed_dim
-
+        
         self.bach_norm = nn.BatchNorm2d(in_chans)
-
+        
         pad = compute_padding(
                 original_size=img_size,
                 window_size=patch_size
@@ -73,8 +73,8 @@ class PatchEmbedding(nn.Module):
         self.num_patches = self.patch_embedding.num_patches
         self.grid_size = self.patch_embedding.grid_size
         self.patch_size = self.patch_embedding.patch_size
-
-
+        
+        
     def forward(self, x):
         # apply batch norm (should not be necessary)
         # x = self.bach_norm(x)
@@ -90,7 +90,7 @@ class PatchEmbedding(nn.Module):
             logger.error("NaN values in x")
 
         return x, x_pad
-
+    
 
 class PositionEmbedding(nn.Module):
     def __init__(self, num_patches=196, d_model=768, num_tokens=0):
@@ -115,8 +115,8 @@ class PositionEmbedding(nn.Module):
         self.register_buffer('pe', pe)
 
     def __call__(self):
-        return self.pe
-
+        return self.pe 
+    
 
 if __name__ == '__main__':
     # inputs = torch.randn(1, 3, 224,224)

@@ -129,11 +129,10 @@ dmypy.json
 .pyre/
 
 # User
-core
 .data
 .logs
 .cache
-.configs
-.experiments
-.export
-hostname.env
+.config
+.experiments*
+core
+.devcontainer/hostname.env

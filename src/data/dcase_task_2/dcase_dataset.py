@@ -1,3 +1,4 @@
+import logging
 from pathlib import Path
 from typing import Union
 
@@ -9,6 +10,8 @@ from torch import nn
 from data.dcase_task_2 import loader_common as com
 from data.dcase_task_2.dcase_pydentic import MachineType
 from data.wav_dataset.torch_wav_dataset import WAVDataset
+
+logger = logging.getLogger("data." + __name__)
 
 
 class Mean(nn.Module):
@@ -38,8 +41,22 @@ class DCASEAudioDataset(torch.utils.data.Dataset):
 
         data_path = self.root_dir / dataset_name.lower() / f"{data_type}_data"
         self.target_dir = data_path / "raw" / machine_type
-        self.dir_name = "train" if train else "test"
-        self.mode = data_type == "dev"
+
+        if train:
+            self.dir_name = "train"
+        elif (self.target_dir / "test_rename").exists():
+            self.dir_name = "test_rename"
+        else:
+            self.dir_name = "test"
+            logger.warning(
+                f"Directory 'test_rename' not found in {self.target_dir}. "
+                "Using 'test' directory instead."
+            )
+
+        self.mode = any(
+            "normal" in file.name
+            for file in (self.target_dir / self.dir_name).glob("*.wav")
+        )
 
         self.transforms = None
 
@@ -142,3 +159,31 @@ class DCASEAudioDataset(torch.utils.data.Dataset):
             ],
             dtype=torch.int64,
         )
+
+
+if __name__ == "__main__":
+    from pathlib import Path
+
+    root = Path("/mnt/nvme_nfs/home/rglitza/databases/DCASE2024")
+    dataset_name = "DCASE2024T2"
+    section_keyword = "section"
+    machine_type = "ToyCar"
+    section_ids = ["00"]
+    data_type = "dev"
+    train = True
+
+    dataset = DCASEAudioDataset(
+        root=root,
+        dataset_name=dataset_name,
+        section_keyword=section_keyword,
+        machine_type=machine_type,
+        section_ids=section_ids,
+        data_type=data_type,
+        train=train,
+    )
+
+    print(len(dataset))
+
+    for i in range(10):
+        print(dataset[i])
+        pass

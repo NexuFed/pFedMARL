@@ -28,5 +28,5 @@ class FederatedLearningModel(BaseModel):
     num_clients: int | None = 7
     multiple_datasets: bool = False
     use_gradients: bool = False
-    adversarial: AdversarialModel | None = None
+    adversarial: AdversarialModel | None = AdversarialModel()
     distribution: DistributionModel = DistributionModel()

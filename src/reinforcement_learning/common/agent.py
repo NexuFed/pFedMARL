@@ -23,11 +23,12 @@ def make_maddpg_actors(
     centralized: bool = False,
     depth: int = 2,
     num_cells: int | list[int] = 256,
-    activation_class: str = "torch.nn.Tanh",  # torch.nn.ReLU,  # torch.nn.Tanh,
+    activation_class: str = "torch.nn.LeakyReLU",  # torch.nn.ReLU,  # torch.nn.Tanh,
     last_activation: str = "torch.nn.Identity",
     distribution_class: type = TanhDelta,
     default_interaction_type=InteractionType.RANDOM,
-    dropout: float = 0.0,
+    dropout: float = 0.1,
+    # dropout_p: float = 0.0,
 ) -> dict[str, ProbabilisticActor]:
     """
     Create the MADDPG agent consisting of the actor, critic, and an exploration policy.
@@ -136,8 +137,8 @@ def make_maddpg_critics(
     share_parameters_critic: bool = True,
     depth: int = 2,
     num_cells: int | list[int] = 256,
-    activation_class: str = "torch.nn.ELU",
-    dropout: float = 0.0,
+    activation_class: str = "torch.nn.ReLU",
+    dropout: float = 0.1,
 ):
     activation_class = getattr(torch.nn, activation_class.split(".")[-1])
 
@@ -182,7 +183,7 @@ def make_maddpg_agents(
     centralized_policy: bool = False,
     depth_policy: int = 2,
     num_cells_policy: int | list[int] = 256,
-    activation_class_policy: str = "torch.nn.Tanh",  # torch.nn.ReLU,  # torch.nn.Tanh,
+    activation_class_policy: str = "torch.nn.ReLU",  # torch.nn.Tanh,
     last_activation_policy: str = "torch.nn.Identity",
     annealing_num_steps=20,
     noise_type: str = "AdditiveGaussian",
@@ -194,9 +195,9 @@ def make_maddpg_agents(
     centralized_critic: bool = True,
     depth_critic: int = 2,
     num_cells_critic: int | list[int] = 256,
-    activation_class_critic: str = "torch.nn.ELU",
-    dropout_policy: float = 0.0,
-    dropout_critic: float = 0.0,
+    activation_class_critic: str = "torch.nn.Tanh",
+    dropout_policy: float = 0.1,
+    dropout_critic: float = 0.1,
 ):
     policies = torch.nn.ModuleDict(
         make_maddpg_actors(
@@ -244,13 +245,13 @@ def make_maddpg_loss_modules(
     env: EnvBase,
     policies,
     critics,
-    gamma: float = 0.80,
-    lmbda: float | None = 0.35,
-    polyak_tau: float = 0.01,
-    actor_lr: float = 1e-2,
-    critic_lr: float = 1e-4,
-    actor_weight_decay: float = 1e-5,
-    critic_weight_decay: float = 1e-3,
+    gamma: float = 0.99,
+    lmbda: float | None = None,
+    polyak_tau: float = 0.005,
+    actor_lr: float = 1e-4,
+    critic_lr: float = 1e-3,
+    actor_weight_decay: float = 1e-4,
+    critic_weight_decay: float = 1e-2,
 ):
     loss_modules = {}
     for group, _agents in env.group_map.items():

@@ -1,13 +1,16 @@
 # Set Versions to use
 ARG UBUNTU_VERSION=22.04
-ARG CUDA_VERSION=12.2.2
+#ARG UBUNTU_VERSION=24.04
+#ARG CUDA_VERSION=12.2.2
+ARG CUDA_VERSION=12.4.0
+#ARG CUDA_VERSION=12.8.1
 ARG PYTHON_VERSION=3.12
 
 ARG BASE_CONTAINER=nvidia/cuda:${CUDA_VERSION}-devel-ubuntu${UBUNTU_VERSION}
 
 FROM $BASE_CONTAINER
 
-LABEL maintainer="pFedMARL: Personalized Federated Learning with Multi-Agent Off-Policy Reinforcement Learning"
+LABEL maintainer="PRISMA Baseline <rene.glitza@rub.de>"
 
 # environment settings
 ENV DEBIAN_FRONTEND=noninteractive
@@ -39,7 +42,9 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     wget \
     unzip \
     htop \
+    lm-sensors \
     nvtop \
+    btop  \
     nmon \
     net-tools \
     tmux \ 
@@ -56,8 +61,38 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     inkscape \
     nano \
     && rm -rf /var/lib/apt/lists/*
+    
+    # Might be useful for some projects
+    # texlive-base \
+    # texlive \
+    # texlive-xetex texlive-fonts-recommended \
+    # cm-super \
+    # dvipng \
+    # cmake \
+    # libboost-all-dev \ 
+    # freeglut3-dev \
+    # libglew-dev \
+    # gdebi \
+    # jq \
+    # liblzma-dev \
+    # lzma \
+    # pandoc
+    # texlive-xetex texlive-fonts-recommended texlive-latex-recommended \
+    # && rm -rf /var/lib/apt/lists/*
 
-# Install kubectl
+# Install VSCode Server
+RUN sudo sh -c 'wget -qO- https://packages.microsoft.com/keys/microsoft.asc | gpg --dearmor > packages.microsoft.gpg'
+RUN sudo install -D -o root -g root -m 644 packages.microsoft.gpg /etc/apt/keyrings/packages.microsoft.gpg
+RUN sudo sh -c 'echo "deb [arch=amd64,arm64,armhf signed-by=/etc/apt/keyrings/packages.microsoft.gpg] https://packages.microsoft.com/repos/code stable main" > /etc/apt/sources.list.d/vscode.list'
+RUN sudo rm -f packages.microsoft.gpg
+
+# RUN debconf-set-selections <<< "code code/add-microsoft-repo boolean true"
+
+RUN apt-get update && apt-get install -y \
+    code-insiders \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install kubeclt
 RUN sudo mkdir -p -m 755 /etc/apt/keyrings
 RUN curl -fsSL https://pkgs.k8s.io/core:/stable:/v1.29/deb/Release.key | sudo gpg --dearmor -o /etc/apt/keyrings/kubernetes-apt-keyring.gpg
 RUN sudo chmod 644 /etc/apt/keyrings/kubernetes-apt-keyring.gpg # allow unprivileged APT programs to read this keyring
@@ -65,6 +100,12 @@ RUN echo 'deb [signed-by=/etc/apt/keyrings/kubernetes-apt-keyring.gpg] https://p
 RUN sudo chmod 644 /etc/apt/sources.list.d/kubernetes.list # helps tools such as command-not-found to work correctly
 RUN sudo apt-get update && sudo apt-get install -y kubectl
 
+# Install helm
+RUN curl https://baltocdn.com/helm/signing.asc | gpg --dearmor | sudo tee /usr/share/keyrings/helm.gpg > /dev/null
+RUN echo "deb [arch=$(dpkg --print-architecture) signed-by=/usr/share/keyrings/helm.gpg] https://baltocdn.com/helm/stable/debian/ all main" | sudo tee /etc/apt/sources.list.d/helm-stable-debian.list
+RUN sudo apt-get update && sudo apt-get install -y \
+    helm \
+    && sudo rm -rf /var/lib/apt/lists/*
 
 # Use bash instead of sh
 RUN rm /bin/sh && ln -s /bin/bash /bin/sh
@@ -85,7 +126,7 @@ RUN sudo sysctl -w fs.inotify.max_user_instances=2280
 
 RUN echo "**** Creating user ****"
 # [Optional] Delete existing user for ubuntu >= 23.04
-# RUN userdel -r ubuntu
+# RUN userdel -r ubuntu # Comment in when using UBUNTU 24.04 in devcontainer.json
 # [Optional] Set the default user. Omit if you want to keep the default as root.
 RUN addgroup --gid 1000 $USERNAME
 RUN adduser --disabled-password --gecos "" --uid $UID --gid $GID $USERNAME
@@ -104,6 +145,7 @@ RUN echo "**** Installing Python ${PYTHON_VERSION} ****"
 
 RUN add-apt-repository ppa:deadsnakes/ppa && apt-get update && apt-get install -y \
     python${PYTHON_VERSION} \
+    # python${PYTHON_VERSION}-distutils \
     python3-pip \
     python${PYTHON_VERSION}-venv \
     python${PYTHON_VERSION}-dev

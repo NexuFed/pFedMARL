@@ -8,10 +8,7 @@ import torch
 from config.data_model import TrainType
 from data.wav_dataset.torch_wav_dataset import WAVDataset
 
-if "lightning.pytorch" in logging.Logger.manager.loggerDict:
-    logger = logging.getLogger("lightning.pytorch")
-else:
-    logger = logging.getLogger(__name__)
+logger = logging.getLogger("data." + __name__)
 
 
 def update_list(x, index):
@@ -38,6 +35,10 @@ def class_to_vector(x, value, label, conversion_dict):
 def round_robin_labels(
     num_labels: int, labels_per_cluster: int, cluster_id: int
 ) -> list[int]:
+    """
+    Deterministic subset selection via round-robin so results are reproducible without RNG.
+    Labels can overlap across clusters when labels_per_cluster * num_clusters > num_labels.
+    """
     return [
         (cluster_id * labels_per_cluster + i) % num_labels
         for i in range(labels_per_cluster)
@@ -53,6 +54,14 @@ def create_cluster_skew(
     alpha_out: float = 0.0,
     seed: int | None = None,
 ) -> tuple[np.ndarray, dict[int, list[int]], np.ndarray]:
+    """
+    Create a 'cluster skew' label distribution matrix.
+
+    Returns:
+      - client_to_cluster: shape (num_clients,), integer cluster id per client
+      - cluster_to_labels: dict cluster_id -> list of labels emphasized by that cluster
+      - proportions: shape (num_clients, num_labels), each row sums to 1
+    """
     assert num_clients >= 1 and num_labels >= 2
     assert 1 <= num_clusters <= num_clients
     assert 1 <= labels_per_cluster <= num_labels
@@ -60,26 +69,29 @@ def create_cluster_skew(
 
     rng = np.random.default_rng(seed)
 
+    # Evenly assign clients to clusters (first clusters may have one extra client if not divisible)
     base = num_clients // num_clusters
     rem = num_clients % num_clusters
     sizes = [base + (1 if c < rem else 0) for c in range(num_clusters)]
     client_to_cluster = np.empty(num_clients, dtype=int)
     idx = 0
-    for cluster_idx, size in enumerate(sizes):
-        client_to_cluster[idx : idx + size] = cluster_idx
+    for c, size in enumerate(sizes):
+        client_to_cluster[idx : idx + size] = c
         idx += size
 
+    # Emphasized labels per cluster (deterministic round-robin)
     cluster_to_labels: dict[int, list[int]] = {
-        cluster_idx: round_robin_labels(num_labels, labels_per_cluster, cluster_idx)
-        for cluster_idx in range(num_clusters)
+        c: round_robin_labels(num_labels, labels_per_cluster, c)
+        for c in range(num_clusters)
     }
 
+    # Build per-client Dirichlet concentration and sample proportions
     proportions = np.zeros((num_clients, num_labels), dtype=float)
-    for client_idx in range(num_clients):
-        cluster_idx = client_to_cluster[client_idx]
-        concentration = np.full(num_labels, alpha_out, dtype=float)
-        concentration[cluster_to_labels[cluster_idx]] = alpha_in
-        proportions[client_idx] = rng.dirichlet(concentration)
+    for i in range(num_clients):
+        c = client_to_cluster[i]
+        conc = np.full(num_labels, alpha_out, dtype=float)
+        conc[cluster_to_labels[c]] = alpha_in
+        proportions[i] = rng.dirichlet(conc)
 
     return client_to_cluster, cluster_to_labels, proportions
 
@@ -91,7 +103,7 @@ class MetaDataset(torch.utils.data.Dataset):
         split_ratio: list[float] = [0.85, 0.1, 0.05],
         create_dataset: bool = False,
         train_split: bool = True,
-        label_names: list[str] | None = None,
+        label_names: list[str] = None,
         **kwargs,
     ):
         super().__init__()
@@ -99,23 +111,23 @@ class MetaDataset(torch.utils.data.Dataset):
         self.meta = meta
         self.create_dataset = create_dataset
         self.split_ratio = split_ratio
-        self.label_names = label_names if label_names is not None else meta.columns.tolist()
+        if label_names is None:
+            self.label_names = meta.columns.tolist()
+            logger.warning(
+                "No label names provided, using all columns as labels. This may not be intended."
+            )
+        else:
+            self.label_names = label_names
+
         self.num_classes = {}
         for label_name in self.label_names:
+            # Get unique values of the label_name column
             if label_name not in self.meta.columns:
                 raise ValueError(
                     f"Label name '{label_name}' not found in meta data columns: {self.meta.columns.tolist()}"
                 )
-            column = self.meta[label_name].dropna()
-            if column.empty:
-                self.num_classes[label_name] = 0
-                continue
+            self.num_classes[label_name] = len(self.meta[label_name].unique())
 
-            first_value = column.iloc[0]
-            if isinstance(first_value, (list, np.ndarray)):
-                self.num_classes[label_name] = len(first_value)
-            else:
-                self.num_classes[label_name] = len(column.unique())
         self.wav_dataset_args = kwargs
 
         # Set category for training (train 85 %/ val 10% / test 5%) as int 0, 1, 2 and new column "split"
@@ -130,18 +142,33 @@ class MetaDataset(torch.utils.data.Dataset):
                 **self.wav_dataset_args,
             )
 
+    def update_meta(self, meta: pd.DataFrame):
+        self.meta = meta
+
+        if self.create_dataset:
+            file_list = self.meta["file"].tolist()
+            self.wav_dataset = WAVDataset(
+                wav_files=file_list,
+                **self.wav_dataset_args,
+            )
+
     def __len__(self):
         return len(self.meta)
 
     def __getitem__(self, idx):
         if self.create_dataset:
-            return self.wav_dataset[idx], [
-                torch.tensor(self.meta.iloc[idx][name]) for name in self.label_names
+            iidx = self.meta.index.get_loc(idx)  # TODO: Is this always right?
+            return self.wav_dataset[iidx], [
+                torch.tensor(self.meta.iloc[iidx][name]) for name in self.label_names
             ]
         else:
             return [
                 torch.tensor(self.meta.iloc[idx][name]) for name in self.label_names
             ]
+
+    def get_sample(self, iidx=0):
+        idx = int(self.meta.index[iidx])
+        return self.__getitem__(idx)
 
     def split_meta(self, split_ratio: list[float]):
         # Split fit into train and validation
@@ -172,32 +199,17 @@ class MetaDataset(torch.utils.data.Dataset):
             TrainType.train.value
         )
 
-    def update_meta(self, meta: pd.DataFrame):
-        self.meta = meta
-
-        if self.create_dataset:
-            file_list = self.meta["file"].tolist()
-            self.wav_dataset = WAVDataset(
-                wav_files=file_list,
-                **self.wav_dataset_args,
-            )
-
-    def get_sample(self, idx: int = 0):
-        return self.__getitem__(idx)
-
 
 class SuperDataset(MetaDataset):
     def __init__(
         self,
         meta_data_list: dict[str, pd.DataFrame],
-        label_names: list[str],
         merge_labels: dict[
             str, dict[str, list[str] | dict[str, dict[str, list[str]]] | bool]
         ] = None,
         **kwargs,
     ):
         self.meta_data_list = meta_data_list
-        self.label_names = label_names
 
         # Create merged meta data
         self.meta = pd.DataFrame()
@@ -242,6 +254,10 @@ class SuperDataset(MetaDataset):
                             column = self.meta.loc[
                                 self.meta["dataset"] == dataset_name, label
                             ]
+
+                            if not column.any():
+                                continue
+
                             if isinstance(column.iloc[0], list) or isinstance(
                                 column.iloc[0], np.ndarray
                             ):
@@ -254,7 +270,7 @@ class SuperDataset(MetaDataset):
                                 and num_classes <= 2
                                 and not isinstance(column.iloc[0], list)
                             ):
-                                conversion_dict[label] = len(conversion_dict)
+                                conversion_dict[label] = len(label)
                             elif isinstance(column.iloc[0], list):
                                 for i in range(num_classes):
                                     conversion_dict[label + "_" + str(i)] = len(
@@ -275,12 +291,19 @@ class SuperDataset(MetaDataset):
                             old_logits_vectors = self.meta.loc[
                                 self.meta["dataset"] == dataset_name, label_name
                             ]
-
-                            new_logits_vectors = self.meta.loc[
-                                self.meta["dataset"] == dataset_name, label
-                            ].apply(
-                                lambda x: class_to_vector(0, x, label, conversion_dict)
-                            )
+                            try:
+                                new_logits_vectors = self.meta.loc[
+                                    self.meta["dataset"] == dataset_name, label
+                                ].apply(
+                                    lambda x: class_to_vector(
+                                        0, x, label, conversion_dict
+                                    )
+                                )
+                            except Exception as e:
+                                logger.error(
+                                    f"Error converting label '{label}' for dataset '{dataset_name}': {e}"
+                                )
+                                continue
 
                             # Element wise addition of lists
                             self.meta.loc[
@@ -289,7 +312,7 @@ class SuperDataset(MetaDataset):
                                 new_logits_vectors, lambda x, y: list(map(add, x, y))
                             )
 
-        super().__init__(meta=self.meta, label_names=self.label_names, **kwargs)
+        super().__init__(meta=self.meta, **kwargs)
 
     def get_single_dataset(self, idx):
         return self.meta_data_list[idx]
@@ -303,6 +326,10 @@ class SuperDataset(MetaDataset):
                     a_min=0,
                     a_max=None,
                 )
+
+        # matrix = np.random.dirichlet(
+        #     np.full(matrix.shape[1], alpha_in), size=matrix.shape[0]
+        # )
         return matrix
 
     def _normalize_matrix(self, matrix, axis=0):
@@ -333,42 +360,65 @@ class SuperDataset(MetaDataset):
     ):
         """Divide the dataset into num_splits number of splits."""
 
-        if seed is not None:
-            np.random.seed(seed)
-
         dataset_names = self.meta["dataset"].unique()
 
         if multiple_datasets:
             raise NotImplementedError(
                 "Multiple datasets not implemented yet. Use key to divide dataset."
             )
+            # Assign a probability of how much of each dataset should be in each split
+
+            if not alpha_in:
+                dataset_probability = np.ones((num_splits, len(dataset_names)))
+            elif isinstance(alpha_in, bool) and alpha_in:
+                # The sum of each row should be 1
+                dataset_probability = np.random.dirichlet(
+                    np.ones(num_splits), size=len(dataset_names)
+                )
+
+                # Transpose the matrix so that the rows are the splits
+                dataset_probability = dataset_probability.T
+            elif isinstance(alpha_in, float):
+                dataset_probability = np.ones((num_splits, len(dataset_names)))
+
+                dataset_probability = self._make_uneven(dataset_probability, alpha_in)
+                dataset_probability = self._normalize_matrix(
+                    dataset_probability, axis=0
+                )
         elif key is not None:
+            # Assign a probability of how much of each dataset should be in each split
             num_classes = len(self.meta[key].unique())
+            dataset_probability = np.ones((num_splits, num_classes))
 
             if cluster_skew:
+                dataset_probability = np.zeros((num_splits, num_classes))
                 num_clusters = (
                     num_splits // 3 + 1 if num_clusters is None else num_clusters
                 )
-                _, _, dataset_probability = create_cluster_skew(
-                    num_clients=num_splits,
-                    num_labels=num_classes,
-                    num_clusters=num_clusters,
-                    labels_per_cluster=labels_per_cluster,
-                    alpha_in=alpha_in,
-                    alpha_out=alpha_out,
-                    seed=seed,
+                client_to_cluster, cluster_to_labels, dataset_probability = (
+                    create_cluster_skew(
+                        num_clients=num_splits,
+                        num_labels=num_classes,
+                        num_clusters=num_clusters,
+                        labels_per_cluster=labels_per_cluster,
+                        alpha_in=alpha_in,
+                        alpha_out=alpha_out,
+                        seed=seed,
+                    )
                 )
             else:
                 num_clusters = 1
                 labels_per_cluster = num_classes
-                _, _, dataset_probability = create_cluster_skew(
-                    num_clients=num_splits,
-                    num_labels=num_classes,
-                    num_clusters=num_clusters,
-                    labels_per_cluster=labels_per_cluster,
-                    alpha_in=alpha_in,
-                    alpha_out=alpha_out,
-                    seed=seed,
+                client_to_cluster, cluster_to_labels, dataset_probability = (
+                    create_cluster_skew(
+                        num_clients=num_splits,
+                        num_labels=num_classes,
+                        num_clusters=num_clusters,
+                        labels_per_cluster=labels_per_cluster,
+                        alpha_in=alpha_in,
+                        alpha_out=alpha_out,
+                        seed=seed,
+                    )
                 )
 
             dataset_probability = self._normalize_matrix(dataset_probability, axis=0)
@@ -376,6 +426,34 @@ class SuperDataset(MetaDataset):
             raise NotImplementedError(
                 "Either multiple_datasets=True or key must be provided to divide the dataset."
             )
+            # Assign each split to a single dataset. Splits are distributed evenly across the datasets size
+
+            # Get amount of data for each dataset
+            dataset_sizes = [
+                len(self.meta.loc[self.meta["dataset"] == ds]) for ds in dataset_names
+            ]
+
+            # Assign which split should be assigned to which dataset based on the dataset sizes
+            dataset_probability = np.zeros((num_splits, len(dataset_names)))
+
+            # How many splits per column in the dataset_probability matrix should have a 1
+            dataset_assignments = np.random.multinomial(
+                num_splits, pvals=dataset_sizes / np.sum(dataset_sizes)
+            )
+
+            for i in range(len(dataset_assignments)):
+                for j in range(dataset_assignments[i]):
+                    dataset_probability[j][i] = 1
+
+            if alpha_in:
+                if isinstance(alpha_in, bool):
+                    raise ValueError(
+                        "Need to specify the uneven distribution factor e.g. 0.1"
+                    )
+
+                dataset_probability = self._make_uneven(dataset_probability, alpha_in)
+
+            dataset_probability = self._normalize_matrix(dataset_probability, axis=0)
 
         # Shuffle
         if not cluster_skew:
@@ -415,7 +493,6 @@ class SuperDataset(MetaDataset):
             split_ratio=self.split_ratio,
             train_split=train_split,
             label_names=self.label_names,
-            **self.wav_dataset_args,
         )
 
     def get_subset(

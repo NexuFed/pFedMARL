@@ -1,9 +1,17 @@
 import matplotlib
 
-matplotlib.use("Agg")
+try:
+    matplotlib.use("WebAgg")
+except Exception:
+    matplotlib.use("Agg")
 import matplotlib.pyplot as plt
 import numpy as np
 from sklearn.manifold import TSNE
+
+try:
+    from umap import UMAP
+except ModuleNotFoundError:
+    UMAP = None
 
 
 def plot_tb_projection(features, labels, tb_logger, global_step, tag):
@@ -31,6 +39,7 @@ def plot_tb_tsne(
     category="latent",
 ):
     latent_features = np.array(features)
+    # latent_features = latent_features.reshape(latent_features.shape[0], -1)
     if latent_features.ndim > 2:
         latent_features = latent_features.reshape(
             np.prod(latent_features.shape[0:2]), -1
@@ -39,11 +48,14 @@ def plot_tb_tsne(
         key: np.array(value).reshape(-1)[0 : latent_features.shape[0]]
         for key, value in labels.items()
     }
+    # Set max_samples so np.prod(latent_features.shape) is not bigger than 1.000.000
     max_samples = int(max_samples / np.prod(latent_features.shape[1:]))
 
+    # random suffle
     idx = np.random.permutation(latent_features.shape[0])[:max_samples]
     latent_features = latent_features[idx]
 
+    # Apply TSNE for dimensionality reduction
     tsne = TSNE(
         n_components=2, perplexity=perplexity, learning_rate=learning_rate, init=init
     )
@@ -85,7 +97,8 @@ def plot_tb_umap(
     max_samples=1000000,
     category="latent",
 ):
-    from umap import UMAP
+    if UMAP is None:
+        return
 
     latent_features = np.array(features)
     if latent_features.ndim > 2:
@@ -97,8 +110,10 @@ def plot_tb_umap(
         for key, value in labels.items()
     }
 
+    # Set max_samples so np.prod(latent_features.shape) is not bigger than 1.000.000
     max_samples = int(max_samples / np.prod(latent_features.shape[1:]))
 
+    # random suffle
     idx = np.random.permutation(latent_features.shape[0])[:max_samples]
     latent_features = latent_features[idx]
 
@@ -127,6 +142,7 @@ def plot_tb_umap(
             ax=ax,
         )
         tb_logger.add_figure(f"UMAP/{category}/{key}", fig, global_step=global_step)
+        # fig.savefig(f'umap_{key}.png')
         plt.close(fig)
 
 

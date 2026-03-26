@@ -2,8 +2,12 @@ import logging
 from typing import Union
 
 import lightning as L
+import numpy as np
 import torch
 from torch.utils.data import DataLoader, random_split
+
+from data.dali_loader.dali_numpy_external_loader import DaliNumpyExternalPipeline
+from data.dali_loader.dali_wav_loader import DaliAudioPipeline
 
 logger = logging.getLogger(__name__)
 
@@ -30,6 +34,7 @@ class SuperDataModule(L.LightningDataModule):
         label_names: list[str] | None = None,
         train_split: bool = False,
         prepare_functions: list[callable] = [],
+        weights_classes: dict[str, list[float]] | None = None,  # {"target": []}
         **kwargs,
     ):
         super().__init__()
@@ -60,7 +65,7 @@ class SuperDataModule(L.LightningDataModule):
 
         if self.use_dali:
             self.data_loader_settings = {
-                "batch_size": self.batch_size,
+                # "batch_size": self.batch_size,
                 "num_threads": self.num_workers,
                 "prefetch_factor": self.prefetch_factor,
                 "local_rank": self.local_rank,
@@ -73,7 +78,7 @@ class SuperDataModule(L.LightningDataModule):
             }
         else:
             self.data_loader_settings = {
-                "batch_size": self.batch_size,
+                # "batch_size": self.batch_size,
                 "num_workers": self.num_workers,
                 "pin_memory": True,
                 "persistent_workers": self.persistent_workers,
@@ -81,6 +86,29 @@ class SuperDataModule(L.LightningDataModule):
             }
 
         self.prepared = False
+        self.features_per_file = 1
+        self.sampler = []
+        if weights_classes is not None:
+            # Create a weighted random sampler
+            for dataset in self.datasets:
+                weights = np.zeros(len(dataset), dtype=np.float32)
+                for class_name, class_weight in weights_classes.items():
+                    labels = self._get_dataset_meta_attribute(dataset, class_name)
+                    if len(class_weight) == 0:
+                        # weight the samples based on the class distribution
+                        class_weight = [
+                            1.0 / labels.count(label) for label in set(labels)
+                        ]
+                    elif len(class_weight) != len(set(labels)):
+                        logger.warning(
+                            f"Class weights for {class_name} do not match the number of unique labels. Using default weights."
+                        )
+                    weights += [class_weight[label] for label in labels]
+                self.sampler.append(
+                    torch.utils.data.WeightedRandomSampler(
+                        weights, num_samples=len(weights), replacement=True
+                    )
+                )
 
         pass
 
@@ -92,31 +120,53 @@ class SuperDataModule(L.LightningDataModule):
             return dataset.meta[attribute].tolist()
 
     def _get_loader(
-        self, pipeline_class, dataset: torch.utils.data.Dataset, shuffle=True
+        self,
+        pipeline_class,
+        dataset: torch.utils.data.Dataset,
+        shuffle=True,
+        batch_size=None,
+        sampler=None,
     ):
-        files = []
-        labels = [[] for _ in self.label_names]
-        # Concatenated dataset
-        if hasattr(dataset, "datasets"):
-            for dataset in dataset.datasets:
-                files.extend(self._get_dataset_meta_attribute(dataset, self.files_name))
-                for idx, label_name in enumerate(self.label_names):
-                    labels[idx].extend(
-                        self._get_dataset_meta_attribute(dataset, label_name)
-                    )
-        else:
-            files = self._get_dataset_meta_attribute(dataset, self.files_name)
-            labels = [
-                self._get_dataset_meta_attribute(dataset, label_name)
-                for label_name in self.label_names
-            ]
+        if self.use_dali:
+            if sampler is not None:
+                logger.warning(
+                    "Sampler is not supported with DALI pipelines. Using default shuffle option."
+                )
 
-        return pipeline_class(
-            files=files,
-            labels=labels,
-            shuffle=shuffle,
-            **self.data_loader_settings,
-        )
+            files = []
+            labels = [[] for _ in self.label_names]
+            # Concatenated dataset
+            if hasattr(dataset, "datasets"):
+                for dataset in dataset.datasets:
+                    files.extend(
+                        self._get_dataset_meta_attribute(dataset, self.files_name)
+                    )
+                    for idx, label_name in enumerate(self.label_names):
+                        labels[idx].extend(
+                            self._get_dataset_meta_attribute(dataset, label_name)
+                        )
+            else:
+                files = self._get_dataset_meta_attribute(dataset, self.files_name)
+                labels = [
+                    self._get_dataset_meta_attribute(dataset, label_name)
+                    for label_name in self.label_names
+                ]
+
+            return pipeline_class(
+                files=files,
+                labels=labels,
+                shuffle=shuffle,
+                batch_size=batch_size if batch_size is not None else self.batch_size,
+                **self.data_loader_settings,
+            )
+        else:
+            return DataLoader(
+                dataset,
+                shuffle=shuffle if not sampler else False,
+                batch_size=batch_size if batch_size is not None else self.batch_size,
+                sampler=sampler,
+                **self.data_loader_settings,
+            )
 
     def _create_dataloader(self, datasets, train=True, test=False):
         if isinstance(datasets, list):
@@ -131,68 +181,42 @@ class SuperDataModule(L.LightningDataModule):
             assert ValueError("label_names not set")
 
         if sample_file_path.endswith(".wav"):
-            if self.use_dali:
-                from data.dali_loader.dali_wav_loader import DaliAudioPipeline
-
-                pipeline_class = DaliAudioPipeline
-            else:
-                pipeline_class = None
+            pipeline_class = DaliAudioPipeline
+        elif sample_file_path.endswith(".npy"):
+            pipeline_class = DaliNumpyExternalPipeline
         else:
             logger.error(f"Unknown file format: {sample_file_path}")
             return None
 
         if test:
-            if self.use_dali:
-                return {
-                    f"Dataset {idx}": self._get_loader(
-                        pipeline_class, dataset, shuffle=False
-                    )
-                    for idx, dataset in enumerate(datasets)
-                }
-            else:
-                return {
-                    f"Dataset {idx}": DataLoader(
-                        dataset,
-                        shuffle=False,
-                        **self.data_loader_settings,
-                    )
-                    for idx, dataset in enumerate(datasets)
-                }
+            return {
+                f"Dataset {idx}": self._get_loader(
+                    pipeline_class,
+                    dataset,
+                    shuffle=False,
+                    batch_size=self.features_per_file,
+                )
+                for idx, dataset in enumerate(datasets)
+            }
 
         if self.separate_train_sets:
-            if self.use_dali:
-                return [
-                    self._get_loader(pipeline_class, dataset, shuffle=train)
-                    for idx, dataset in enumerate(datasets)
-                ]
-            else:
-                return [
-                    DataLoader(
-                        dataset,
-                        shuffle=train,
-                        **self.data_loader_settings,
-                    )
-                    for dataset in self.datasets
-                ]
+            return [
+                self._get_loader(pipeline_class, dataset, shuffle=train)
+                for idx, dataset in enumerate(datasets)
+            ]
         else:
             dataset_concat = torch.utils.data.ConcatDataset(datasets)
-
-            if self.use_dali:
-                return self._get_loader(pipeline_class, dataset_concat, shuffle=train)
-            else:
-                return DataLoader(
-                    dataset_concat,
-                    shuffle=train,
-                    **self.data_loader_settings,
-                )
+            return self._get_loader(pipeline_class, dataset_concat, shuffle=train)
 
     def prepare_data(self):
         if self.prepared:
-            # logger.warning("prepare_data already called. Skipping prepare_data step.")
+            if "pin_memory" in self.data_loader_settings:
+                self.data_loader_settings["pin_memory"] = (
+                    self.datasets[0].get_sample()[0].device == "cpu"
+                )
             return
 
         for idx, dataset in enumerate(self.datasets):
-            # TODO: Implement data preparation
             # Check if dataset has prepare_data method
             if hasattr(dataset, "prepare_data"):
                 dataset.prepare_data()
@@ -268,7 +292,34 @@ class SuperDataModule(L.LightningDataModule):
                 self.test_datasets, train=False, test=True
             )
         elif stage == "predict":
-            assert NotImplementedError("Not implemented yet")
+            self.fit_datasets = []
+            for idx, dataset in enumerate(self.datasets):
+                if "split" in dataset.meta:
+                    if "dataset" in dataset.meta:
+                        for dataset_name in dataset.meta["dataset"].unique():
+                            test_indices = dataset.meta.index[
+                                (dataset.meta["split"] != "test")
+                                & (dataset.meta["dataset"] == dataset_name)
+                            ].tolist()
+                            self.fit_datasets.append(
+                                torch.utils.data.Subset(dataset, test_indices)
+                            )
+                    else:
+                        test_indices = dataset.meta.index[
+                            dataset.meta["split"] != "test"
+                        ].tolist()
+
+                        self.fit_datasets.append(
+                            torch.utils.data.Subset(dataset, test_indices)
+                        )
+                else:
+                    # TODO: What to do if no split information is available
+                    logger.warning("No split information found. Using full dataset")
+                    self.fit_datasets.append(dataset)
+
+            self.fit_loader = self._create_dataloader(
+                self.fit_datasets, train=False, test=True
+            )
         else:
             assert ValueError(f"Unknown stage: {stage}")
 
@@ -282,7 +333,7 @@ class SuperDataModule(L.LightningDataModule):
         return self.test_loader
 
     def predict_dataloader(self):
-        return self.predict_loader
+        return self.fit_loader
 
     def teardown(self, stage: str):
         # Used to clean-up when the run is finished

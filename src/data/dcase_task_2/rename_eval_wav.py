@@ -15,6 +15,7 @@ EVAL_DATA_LIST_PATH = {
     "DCASE2022T2": f"{ROOT_DIR}/meta/eval_data_list_2022.csv",
     "DCASE2023T2": f"{ROOT_DIR}/meta/eval_data_list_2023.csv",
     "DCASE2024T2": f"{ROOT_DIR}/meta/eval_data_list_2024.csv",
+    # "DCASE2025T2": f"{ROOT_DIR}/meta/eval_data_list_2025.csv",
 }
 
 FILENAME_COL = 0
@@ -27,7 +28,8 @@ CHK_MACHINE_TYPE_LINE = 2
 def copy_wav(dataset_parent_dir, dataset_type):
     dataset_dir = ROOT_DIR / dataset_parent_dir / "raw"
 
-    eval_data_list_path = EVAL_DATA_LIST_PATH[dataset_type]
+    eval_data_list_path = EVAL_DATA_LIST_PATH.get(dataset_type, None)
+
     if not eval_data_list_path:
         return None
 

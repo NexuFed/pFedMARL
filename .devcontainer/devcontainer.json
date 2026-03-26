@@ -9,16 +9,21 @@
 		// Update the 'dockerFile' property if you aren't using the standard 'Dockerfile' filename.
 		"dockerfile": "../Dockerfile"
 	},
+	
+	// "image": "harbor.ika.rub.de/library/pytorch-template:latest",
 
 	// https://containers.dev/features
 	"features": {
 		"ghcr.io/devcontainers/features/kubectl-helm-minikube:1": {},
 		"ghcr.io/devcontainers/features/docker-outside-of-docker:1": {},
-		"ghcr.io/devcontainers-contrib/features/tmux-apt-get:1": {},
 		"ghcr.io/devcontainers/features/common-utils:2": {
 			"configureZshAsDefaultShell": false,
 			"nonFreePackages": true
-		}
+		},
+		"ghcr.io/devcontainers-extra/features/tmux-apt-get:1": {},
+		"ghcr.io/jsburckhardt/devcontainer-features/codex:1": {},
+		"ghcr.io/jsburckhardt/devcontainer-features/gitleaks:1": {},
+		"ghcr.io/devcontainer-community/devcontainer-features/btop:1": {},
 	},
 
 	"initializeCommand": "echo PARENT_HOSTNAME=$(cat /etc/hostname) > .devcontainer/hostname.env",
@@ -28,6 +33,14 @@
 		"PROJECT_NAME": "${localWorkspaceFolderBasename}",
 	},
 
+	// Environment variables to VSCode related processes.
+	// "remoteEnv": {
+	// 	"MANUAL_HOSTNAME": "pc-gpu"
+	// },
+
+	// Use 'forwardPorts' to make a list of ports inside the container available locally.
+	// "forwardPorts": [6007],
+
 	// Uncomment the next line to run commands after the container is created.
 	"postCreateCommand": "bash ./.devcontainer/postCreateCommand.sh",
 
@@ -35,7 +48,6 @@
 	"customizations": {
 		"vscode": {
 			"extensions": [
-				"ms-azuretools.vscode-docker",
 				"ms-kubernetes-tools.vscode-kubernetes-tools",
 				"redhat.vscode-yaml",
 				"ms-python.python",
@@ -43,21 +55,33 @@
 				"ms-toolsai.jupyter",
 				"ms-toolsai.jupyter-renderers",
 				"charliermarsh.ruff",
-				"ms-python.isort",
 				"ms-python.mypy-type-checker",
 				"visualstudioexptteam.vscodeintellicode",
 				"streetsidesoftware.code-spell-checker",
 				"gruntfuggly.todo-tree",
-				"mhutchie.git-graph",
 				"njpwerner.autodocstring",
 				"github.copilot",
 				"github.copilot-chat",
+				"ms-vsliveshare.vsliveshare",
 				"mutantdino.resourcemonitor",
 				"vscode-icons-team.vscode-icons",
 				"ms-vscode-remote.vscode-remote-extensionpack",
 				"ms-toolsai.tensorboard",
 				"ms-python.gather",
-				"ms-vsliveshare.vsliveshare-pack"
+				"Iterative.dvc",
+				"Iterative.vscode-dvc-pack",
+				"Optuna.optuna-dashboard",
+				"bierner.markdown-mermaid",
+				"ms-vsliveshare.vsliveshare-pack",
+				"ms-vscode-remote.remote-containers",
+				"ms-toolsai.datawrangler",
+				"ms-vscode.vscode-websearchforcopilot",
+				"GitHub.vscode-pull-request-github",
+				"saoudrizwan.claude-dev",
+				"kilocode.kilo-code",
+				"CodexBuild.codex-build",
+				"ZenML.zenml-vscode",
+				"openai.chatgpt"
 			]
 		}
 	},
@@ -66,11 +90,21 @@
 	// "remoteUser": "python-user",
 
 	"mounts": [
+		"source=${localEnv:HOME}${localEnv:USERPROFILE},target=/host-home-folder,type=bind,consistency=cached", // Mount home folder
 		"source=/home/${localEnv:USER}/.ssh,target=/home/python-user/.ssh,type=bind,consistency=cached", // Mount SSH keys
-        "source=/home/${localEnv:USER}/.kube,target=/home/python-user/.kube,type=bind,consistency=cached", // Mount Kubeconfig
+		"source=/home/${localEnv:USER}/.kube,target=/home/python-user/.kube,type=bind,consistency=cached", // Mount Kubeconfig
 		"source=/home/${localEnv:USER}/.gitconfig,target=/home/python-user/.gitconfig,type=bind,consistency=cached", // Mount git config
-		"source=${localEnv:HOME}/data,target=/mnt/prisma/data,type=bind,consistency=cached", // Mount data folder in home
+
+		// "source=/mnt/nfs,target=/mnt/nfs,type=bind,consistency=cached", // Mount NFS
+		"source=/mnt/nvme_nfs,target=/mnt/nvme_nfs,type=bind,consistency=cached", // Mount NVME NFS
+		// "source=/mnt/rdma_nfs,target=/mnt/rdma_nfs,type=bind,consistency=cached" // Mount RDMA NFS
+
+		"source=/mnt/prisma/data,target=/mnt/data,type=bind,consistency=cached", // Mount NVME NFS Shared Data
+		"source=${localEnv:HOME}/data,target=/mnt/local,type=bind,consistency=cached", // Mount data folder in home
 	],
+
+	"workspaceMount":  "source=${localWorkspaceFolder}/..,target=/workspaces,type=bind,consistency=cached",
+  	"workspaceFolder": "/workspaces/${localWorkspaceFolderBasename}",
 
 	// Use these settings if running in privileged mode and multiple GPUs are available.
 	// "containerEnv": {
@@ -79,6 +113,9 @@
 	// },
 
 	"runArgs": [
+		"--env-file=.devcontainer/devcontainer.env",
+		"--env-file=.devcontainer/hostname.env",
+		// "--hostname=dev-container-gpu",
 		"--shm-size=50gb",
 		// "--privileged",
 		"--gpus",

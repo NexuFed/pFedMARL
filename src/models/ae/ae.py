@@ -3,7 +3,7 @@ import logging
 import torch
 import torch.nn as nn
 
-logger = logging.getLogger(__name__)
+logger = logging.getLogger("model." + __name__)
 
 
 class Encoder(nn.Module):
@@ -65,9 +65,7 @@ class Decoder(nn.Module):
 
 
 class AutoEncoder(nn.Module):
-    def __init__(
-        self, input_dim: list, block_size: int, fc_units: int = 128, latent_dim: int = 8
-    ):
+    def __init__(self, input_dim: list, fc_units: int = 128, latent_dim: int = 8):
         super().__init__()
         self.input_dim = input_dim[-1]
         self.fc_units = fc_units
@@ -75,12 +73,6 @@ class AutoEncoder(nn.Module):
 
         self.encoder = Encoder(self.input_dim, self.fc_units, self.latent_dim)
         self.decoder = Decoder(self.input_dim, self.fc_units, self.latent_dim)
-        self.cov_source = torch.nn.Parameter(
-            torch.zeros(block_size, block_size), requires_grad=False
-        )
-        self.cov_target = torch.nn.Parameter(
-            torch.zeros(block_size, block_size), requires_grad=False
-        )
 
     def forward(self, x):
         z = self.encoder(x.view(-1, self.input_dim))

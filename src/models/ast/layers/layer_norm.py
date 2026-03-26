@@ -10,7 +10,7 @@ class MaskTransLayerNorm(nn.Module):
         self.gamma = nn.Parameter(torch.ones(hidden_size))
         self.beta = nn.Parameter(torch.zeros(hidden_size))
         self.variance_epsilon = eps
-
+       
     def forward(self, x):
         u = x[:, :].mean(-1, keepdim=True)
         s = (x[:, :] - u).pow(2).mean(-1, keepdim=True)

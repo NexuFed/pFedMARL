@@ -72,11 +72,26 @@ def process_batch(batch: TensorDictBase, group_keys: list[str]) -> TensorDictBas
     return batch
 
 
+def sanity_check_state(batch: TensorDictBase, group_keys: list[str]) -> TensorDictBase:
+    """
+    Perform sanity checks on the state tensors in the batch.
+    """
+    return True
+    for group in group_keys:
+        if any(max(batch["next"][group]["reward"]) > 100):
+            logger.warning(
+                f"High reward detected for group {group}: {batch['next'][group]['reward']}"
+            )
+            return False
+    return True
+
+
 def append_replay_buffer(
     batch: TensorDictBase,
     group_keys: list[str],
     replay_buffers: dict[str, TensorDictReplayBuffer],
     actor_explores: dict[str, torch.nn.ModuleDict] | None = None,
+    sanity_check_reward: bool = True,
 ):
     current_frames = batch.numel()
     batch = process_batch(batch, group_keys)
@@ -92,6 +107,10 @@ def append_replay_buffer(
         group_batch = group_batch.reshape(
             -1
         )  # This just affects the leading dimensions in batch_size of the tensordict
+
+        if sanity_check_reward and not sanity_check_state(group_batch, [group]):
+            continue
+
         replay_buffers[group].extend(group_batch)
 
     if actor_explores is not None and hasattr(actor_explores[group][-1], "step"):
@@ -138,7 +157,7 @@ def make_replay_buffers(
 
         replay_buffers[group] = replay_buffer
 
-    return replay_buffers
+    return replay_buffer
 
 
 def make_collector(

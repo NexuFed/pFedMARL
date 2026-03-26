@@ -1,0 +1,103 @@
+import logging
+
+import lightning as L
+import torch
+from tensordict import TensorDict
+
+from components.client import Client
+from components.device import Device
+from components.server import Server
+
+from .base_fl_env import BaseFederatedEnv
+
+# Set the logging level to ERROR to suppress lower-level logs
+logging.getLogger("lightning.pytorch").setLevel(logging.ERROR)
+L.__version__
+
+logger = logging.getLogger(__name__)
+logger.setLevel(logging.INFO)
+
+
+class BaselineEnv(BaseFederatedEnv):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+
+    def _device_aggregate(self, device: Device, action: TensorDict):
+        if isinstance(device, Server):
+            self.global_model = device.get_model(
+                remove_keys=[
+                    # "num_batches_tracked",
+                    # "running_mean",
+                    # "running_var",
+                    "feature_extractor",
+                ],
+            )
+            self.global_update = device.get_model_update()
+
+        elif isinstance(device, Client):
+            device.save_old_model()
+            device.load_model(self.global_model)
+            device.get_model_update()
+
+    def _step(self, tensordict: TensorDict) -> TensorDict:
+        step_td = TensorDict()
+
+        for group_name, group in self.devices.items():
+            rewards = []
+            failed = False
+
+            # Collect state before (model, loss)
+            for dev_idx, device in enumerate(group):
+                result_before_agg = device.metrics
+
+                self._device_aggregate(device, 0)
+
+                result_after_agg = device.validate()
+
+                if isinstance(device, Server):
+                    result_after_train = device.fit(fl_mode=True)
+                elif isinstance(device, Client):
+                    device.model.set_global_step(self.servers[0].model)
+
+                failed, result_after_agg = self._check_nan(
+                    device, group_name, dev_idx, result_after_agg
+                )
+
+                reward = self._get_reward(
+                    result_before_agg,
+                    result_after_agg,
+                    result_after_train,
+                    failed=failed,
+                )
+
+                if reward.isnan():
+                    print(
+                        f"!!! NaN reward for {group_name} {dev_idx}. Resetting model to old one."
+                    )
+
+                rewards.append(reward)
+
+            if group_name in self.group_map:
+                step_td[group_name] = TensorDict(
+                    {"reward": torch.tensor(rewards)},
+                    batch_size=len(self.group_map[group_name]),
+                )
+
+            logger.info(
+                f"Step {self.current_step} - {group_name} rewards: {['%.2f' % r for r in rewards]}"
+            )
+
+        # Get new state
+        self.state = self._get_state(set_global_steps=False)
+
+        step_td.update(self.state)
+
+        # Check if done
+        self.current_step += 1
+        done = self.current_step >= self.max_steps
+        if done:
+            logger.info(f"Step {self.current_step} - Done")
+
+        step_td.update(self.get_done_td(done))
+
+        return step_td

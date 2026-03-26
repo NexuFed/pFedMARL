@@ -1,6 +1,6 @@
-import torch
-import torch.nn as nn
-import random
+import torch 
+import torch.nn as nn 
+import random 
 from torch.cuda.amp import autocast as autocast
 from functools import partial
 
@@ -14,7 +14,7 @@ def get_mask(mask_index, patch_size, grid_size, img_size):
         patch_size = (patch_size, patch_size)
 
     mask_map = torch.zeros(img_size).float()
-    # reshape the h w -> n c
+    # reshape the h w -> n c 
     mask_map = rearrange(mask_map, '(h p1) (w p2) -> (h w) (p1 p2)', h=grid_size[0], w=grid_size[1], p1=patch_size[0], p2=patch_size[1])
     mask_index = [index-1 for index in mask_index]
     mask_map[mask_index] = 1.
@@ -36,10 +36,10 @@ def ShuffleIndex(index: list, sample_ratio: float):
             sample = random.choice(temp_index)
             sample_list.append(sample)
             temp_index.remove(sample)
-
+        
         mask_list = [x for x in token_index if x not in sample_list]  # get the remain index not in cls token and not in sample_index
         assert len(sample_list) == int(len(token_index) * sample_ratio), "sample length must be same as the ratio!!!"
-    return sample_list, mask_list
+    return sample_list, mask_list 
 
 def shuffle_slice(grid_size, sample_ratio, dim=0, num_tokens=1):
     token_index = [x for x in range(0, grid_size[dim])]
@@ -71,7 +71,7 @@ def shuffle_slice(grid_size, sample_ratio, dim=0, num_tokens=1):
 #     # print(len(token_index))
 #     mask_index, sample_index = ShuffleIndex(token_index, mask_ratio)
 #     token_sample = [0] + sample_index
-
+    
 #     x = token_emb[:, token_sample, :]
 #     return x, sample_index, mask_index
 
@@ -83,9 +83,9 @@ def random_masking(x, mask_ratio):
     """
     N, L, D = x.shape  # batch, length, dim
     len_keep = int(L * (1 - mask_ratio))
-
+    
     noise = torch.rand(N, L, device=x.device)  # noise in [0, 1]
-
+    
     # sort noise for each sample
     ids_shuffle = torch.argsort(noise, dim=1)  # ascend: small is keep, large is remove
     ids_restore = torch.argsort(ids_shuffle, dim=1)
@@ -100,7 +100,7 @@ def random_masking(x, mask_ratio):
     # unshuffle to get the binary mask
     mask = torch.gather(mask, dim=1, index=ids_restore)
 
-    return x_masked, mask, ids_restore
+    return x_masked, mask, ids_restore      
 
 class MaskEmbeeding(nn.Module):
     def __init__(self, mask_ratio, grid_size, tokens, type="patch"):
@@ -112,7 +112,7 @@ class MaskEmbeeding(nn.Module):
             self.shuffle_fn = partial(ShuffleIndex, index=grid_size[0]*grid_size[1]+tokens, sample_ratio=mask_ratio)
         elif type == "slice":
             self.shuffle_fn = partial(shuffle_slice, grid_size=grid_size, sample_ratio=mask_ratio, dim=1, num_tokens=tokens)
-
+            
 
     def forward(self, token_emb):
         """get the mask embeeding after patch_emb + pos_emb
@@ -122,7 +122,7 @@ class MaskEmbeeding(nn.Module):
         # print(len(token_index))
         mask_index, sample_index = self.shuffle_fn()
         token_sample = [0] + sample_index
-
+        
         x = token_emb[:, token_sample, :]
         return x, sample_index, mask_index
 
@@ -151,7 +151,7 @@ class UnMaskEmbeeding(nn.Module):
         self.proj = nn.Conv2d(in_chans, embed_dim, kernel_size=patch_size, stride=patch_size)
 
         self.register_buffer("raw_inputs", raw_inputs)
-
+        
     def forward(self, x, sample_index, mask_index):
         b, _, _ = x.shape
         raw_inputs = self.raw_inputs.expand(b, -1, -1, -1)
@@ -165,9 +165,9 @@ class UnMaskEmbeeding(nn.Module):
 
         decoder_embeeding[:, [0] + sample_index, :] = x
         decoder_embeeding[:, mask_index, :] = patch_embeeding.repeat(x.shape[0], len(mask_index), 1)
-
+        
         return decoder_embeeding
-
+    
     # def forward(self, x, sample_index, mask_index):
     #     ids_restore = mask_index
     #     mask_tokens = self.mask_token.repeat(x.shape[0], ids_restore.shape[1] - x.shape[1], 1)
@@ -178,7 +178,7 @@ class UnMaskEmbeeding(nn.Module):
     #     x = x_
 
     #     return x
-
+        
 
 if __name__ == '__main__':
     a = [x for x in range(196)]

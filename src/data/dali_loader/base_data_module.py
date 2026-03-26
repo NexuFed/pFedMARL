@@ -6,6 +6,9 @@ import lightning as L
 import torch
 from torch.utils.data import DataLoader
 
+from data.dali_loader.dali_numpy_external_loader import DaliNumpyExternalPipeline
+from data.dali_loader.dali_wav_loader import DaliAudioPipeline
+
 logger = logging.getLogger(__name__)
 
 
@@ -58,7 +61,7 @@ class BaseDataModule(L.LightningDataModule):
         self.label_names = label_names
         self.datasets = []
 
-        # Settings for AudiosetDataset
+        # Shared dataset loader settings
         self.datasets.append(
             {
                 "data_dir": self.data_dir,
@@ -116,12 +119,9 @@ class BaseDataModule(L.LightningDataModule):
             assert ValueError("label_names not set")
 
         if dataset.meta["file"].iloc[0].endswith(".wav"):
-            if self.use_dali:
-                from data.dali_loader.dali_wav_loader import DaliAudioPipeline
-
-                pipeline_class = DaliAudioPipeline
-            else:
-                pipeline_class = None
+            pipeline_class = DaliAudioPipeline
+        elif dataset.meta["file"].iloc[0].endswith(".npy"):
+            pipeline_class = DaliNumpyExternalPipeline
         else:
             logger.error(f"Unknown file format: {datasets[0].meta['file'][0]}")
             return None

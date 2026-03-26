@@ -30,14 +30,14 @@
             ]
         },
         {
-            "name": "Run RL Experiment",
+            "name": "Run pFedMARL Experiment",
             "type": "debugpy",
             "request": "launch",
             "program": "${workspaceFolder}/src/main.py",
             "cwd": "${workspaceFolder}",
             "console": "integratedTerminal",
             "args": [
-                "rl",
+                "env",
                 "${input:experimentConfigFile}",
             ]
         }
@@ -47,23 +47,14 @@
             "id": "experimentConfigFile",
             "type": "pickString",
             "description": "Choose the experiment config YAML",
-            "default": ".config/paper_experiments/run_100/103_cs_td3.yaml",
+            "default": ".config/fl_paper/012/14_cs_tinyast_w.yaml",
             "options": [
-                ".config/paper_experiments/run_100/101_qs_td3.yaml",
-                ".config/paper_experiments/run_100/102_ls_td3.yaml",
-                ".config/paper_experiments/run_100/103_cs_td3.yaml",
-                ".config/paper_experiments/run_101/101_qs_baseline.yaml",
-                ".config/paper_experiments/run_101/101_qs_global_uneven.yaml",
-                ".config/paper_experiments/run_101/101_qs_local_uneven.yaml",
-                ".config/paper_experiments/run_102/102_ls_baseline.yaml",
-                ".config/paper_experiments/run_102/102_ls_global_uneven.yaml",
-                ".config/paper_experiments/run_102/102_ls_local_uneven.yaml",
-                ".config/paper_experiments/run_103/103_cs_baseline.yaml",
-                ".config/paper_experiments/run_103/103_cs_global_uneven.yaml",
-                ".config/paper_experiments/run_103/103_cs_local_uneven.yaml",
-                ".config/paper/2025_icassp/14_qs_tinyast_w.yaml",
-                ".config/paper/2025_icassp/14_ls_tinyast_w.yaml",
-                ".config/paper/2025_icassp/14_cs_tinyast_w.yaml"
+                ".config/fl_paper/011/14_qs_tinyast_w.yaml",
+                ".config/fl_paper/011/14_ls_tinyast_w.yaml",
+                ".config/fl_paper/011/14_cs_tinyast_w.yaml",
+                ".config/fl_paper/012/14_qs_tinyast_w.yaml",
+                ".config/fl_paper/012/14_ls_tinyast_w.yaml",
+                ".config/fl_paper/012/14_cs_tinyast_w.yaml"
             ]
         }
     ]

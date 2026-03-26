@@ -7,6 +7,7 @@ from config.data_loader_model import DATA_FOLDER
 
 
 class MachineType(str, Enum):
+    # dev
     ToyCar = "ToyCar"
     ToyTrain = "ToyTrain"
     bearing = "bearing"
@@ -15,6 +16,7 @@ class MachineType(str, Enum):
     slider = "slider"
     valve = "valve"
 
+    # eval 2023
     ToyDrone = "ToyDrone"
     ToyNscale = "ToyNscale"
     ToyTank = "ToyTank"
@@ -23,6 +25,7 @@ class MachineType(str, Enum):
     grinder = "grinder"
     shaker = "shaker"
 
+    # eval 2024
     Printer3D = "3DPrinter"
     AirCompressor = "AirCompressor"
     Scanner = "Scanner"
@@ -32,6 +35,16 @@ class MachineType(str, Enum):
     ToothBrush = "ToothBrush"
     RoboticArm = "RoboticArm"
     BrushlessMotor = "BrushlessMotor"
+
+    # eval 2025
+    ToyRCCar = "ToyRCCar"
+    ToyPet = "ToyPet"
+    HomeCamera = "HomeCamera"
+    AutoTrash = "AutoTrash"
+    Polisher = "Polisher"
+    ScrewFeeder = "ScrewFeeder"
+    BandSealer = "BandSealer"
+    CoffeeGrinder = "CoffeeGrinder"
 
 
 class MachineModel(BaseModel):
@@ -71,10 +84,19 @@ class DCASEModel(BaseModel):
         MachineModel(name=MachineType.ToyCircuit, year=2024, data_type="eval"),
         MachineModel(name=MachineType.HoveringDrone, year=2024, data_type="eval"),
         MachineModel(name=MachineType.HairDryer, year=2024, data_type="eval"),
-        # MachineModel(
-        #     name=MachineType.BrushlessMotor, year=2024, data_type="eval"
-        # ),  # Causes Errors
+        MachineModel(name=MachineType.ToothBrush, year=2024, data_type="eval"),
+        MachineModel(name=MachineType.RoboticArm, year=2024, data_type="eval"),
+        MachineModel(name=MachineType.BrushlessMotor, year=2024, data_type="eval"),
+        # 2025 Evaluation
+        MachineModel(name=MachineType.ToyRCCar, year=2025, data_type="eval"),
+        MachineModel(name=MachineType.ToyPet, year=2025, data_type="eval"),
+        MachineModel(name=MachineType.HomeCamera, year=2025, data_type="eval"),
+        MachineModel(name=MachineType.AutoTrash, year=2025, data_type="eval"),
+        MachineModel(name=MachineType.Polisher, year=2025, data_type="eval"),
+        MachineModel(name=MachineType.ScrewFeeder, year=2025, data_type="eval"),
+        MachineModel(name=MachineType.BandSealer, year=2025, data_type="eval"),
+        MachineModel(name=MachineType.CoffeeGrinder, year=2025, data_type="eval"),
     ]
-    root_dir: Path = DATA_FOLDER / Path("DCASE2024")
+    root_dir: Path = DATA_FOLDER / Path("DCASET2")
     auto_download: bool = True
     train: bool = True

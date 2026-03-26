@@ -2,7 +2,7 @@ import logging
 
 import torch
 import torch.nn as nn
-import torchaudio
+import torchaudio  # type: ignore
 
 logger = logging.getLogger(__name__)
 
@@ -56,13 +56,14 @@ class LMBE(nn.Module):
             f_max=self.fmax,
             power=self.power,
             normalized=False,
-            mel_scale=mel_scale,
+            mel_scale=mel_scale,  # 'htk' or 'slaney'
             norm=mel_scale,
         )
         self.amplitude_to_db = torchaudio.transforms.AmplitudeToDB(
             stype="power" if self.power == 2 else "magnitude",
         )
 
+        # Set all submodules to eval mode
         for module in self.children():
             module.eval()
 
@@ -75,6 +76,8 @@ class LMBE(nn.Module):
             step=int(self.frame_hop_length * self.sr),
             dimension=-1,
         )
+        # x = x.reshape(-1, x.shape[0], x.shape[-1])
+        # switch dimensions to (frames, channels, time)
         if x.dim() == 4:
             x = x.permute(0, 2, 1, 3).contiguous()
             x = x.reshape(-1, x.shape[-2], x.shape[-1])
@@ -82,6 +85,7 @@ class LMBE(nn.Module):
             x = x.permute(1, 0, 2).contiguous()
 
         indices = torch.randperm(x.shape[0]) if shuffle else torch.arange(x.shape[0])
+
         x = x[indices]
 
         if y is None:
@@ -92,7 +96,7 @@ class LMBE(nn.Module):
             torch.repeat_interleave(yi, n_vectors, dim=0).to(yi.dtype).to(x.device)
             for yi in y
         ]
-        y = [yi[indices] for yi in y]
+        y = [yi[indices] for yi in y] if y is not None else None
 
         return x, y
 
