@@ -24,10 +24,13 @@ def init_callbacks_plugins(
     client_id: str | None = None,
     model_checkpoint_path: str | None = None,
     save_model: bool = True,
+    has_logger: bool = True,
 ):
-    callbacks = [
-        L.pytorch.callbacks.LearningRateMonitor(logging_interval="epoch"),
-    ]
+    callbacks = []
+    if has_logger:
+        callbacks.append(
+            L.pytorch.callbacks.LearningRateMonitor(logging_interval="epoch")
+        )
     if save_model:
         callbacks.append(
             L.pytorch.callbacks.ModelCheckpoint(

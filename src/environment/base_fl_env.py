@@ -81,34 +81,10 @@ class BaseFederatedEnv(BaseEnv):
         failed: bool = False,
         version: int = 3,
     ):
-        if version == 0:
-            reward = torch.tensor(-1 * result_after_agg[0]["val/loss"])
-            reward = torch.tensor(
-                result_before_agg[0]["val/loss"] - result_after_agg[0]["val/loss"]
-            )
-        elif version == 1:
-            # Percentage gain
-            reward = torch.tensor(
-                (result_before_agg[0]["val/loss"] - result_after_agg[0]["val/loss"])
-                / result_before_agg[0]["val/loss"]
-                if result_before_agg[0]["val/loss"] != 0
-                else 0
-            )
-            reward = reward.clamp(min=-1.0, max=1.0)
-        elif version == 2:
-            # Log improvement
-            reward = torch.log(
-                torch.tensor(result_before_agg[0]["val/loss"])
-                + torch.finfo(torch.float32).eps
-            ) - torch.log(
-                torch.tensor(result_after_agg[0]["val/loss"])
-                + torch.finfo(torch.float32).eps
-            )
-        elif version == 3:
-            reward = torch.log(
-                torch.tensor(1 / result_after_agg[0]["val/loss"])
-                + torch.finfo(torch.float32).eps
-            )
+        reward = torch.tensor(-1 * result_after_agg[0]["val/loss"])
+        reward = torch.tensor(
+            result_before_agg[0]["val/loss"] - result_after_agg[0]["val/loss"]
+        )
 
         return reward
 
@@ -185,7 +161,7 @@ class BaseFederatedEnv(BaseEnv):
 
         return results
 
-    def _step(self, tensordict: TensorDict) -> TensorDict:
+    def _step_staged(self, tensordict: TensorDict) -> TensorDict:
         step_td = TensorDict()
         results = {
             group_name: {
@@ -215,7 +191,6 @@ class BaseFederatedEnv(BaseEnv):
             results = self._train(results)
 
         for group_name, group in self.devices.items():
-            # Collect state before (model, loss)
             rewards = []
 
             for dev_idx, device in enumerate(group):
@@ -224,6 +199,74 @@ class BaseFederatedEnv(BaseEnv):
                     results[group_name][dev_idx]["after"],
                     results[group_name][dev_idx]["training"],
                     failed=results[group_name][dev_idx]["failed"],
+                )
+
+                if reward.isnan():
+                    print(
+                        f"!!! NaN reward for {group_name} {dev_idx}. Resetting model to old one."
+                    )
+
+                rewards.append(reward)
+
+            if group_name in self.group_map:
+                step_td[group_name] = TensorDict(
+                    {"reward": torch.tensor(rewards)},
+                    batch_size=len(self.group_map[group_name]),
+                )
+
+            logger.info(
+                f"Step {self.current_step} - {group_name} rewards: {['%.2f' % r for r in rewards]}"
+            )
+
+        return self._new_state(step_td)
+
+    def _step(self, tensordict: TensorDict) -> TensorDict:
+        if self.validations_per_round > 0 or self.train_after_agg:
+            return self._step_staged(tensordict)
+
+        step_td = TensorDict()
+
+        self.layer_keys = (
+            [k for k, p in self.servers[0].model.named_parameters() if p.requires_grad]
+            if self.layer_keys is None
+            else self.layer_keys
+        )
+
+        for group_name, group in self.devices.items():
+            actions = (
+                tensordict[group_name]["action"]
+                if group_name in self.group_map
+                else torch.ones(len(group))
+            )
+            rewards = []
+            failed = False
+
+            for dev_idx, device in enumerate(group):
+                action = actions[dev_idx]
+
+                if action.isnan().any():
+                    logger.warning(f"Action is NaN for {group_name} {dev_idx}")
+                    print(tensordict[group_name]["observation"])
+
+                result_before_agg = device.validate()
+                self._device_aggregate(device, action)
+
+                result_after_agg = device.validate()
+
+                failed, result_after_agg = self._check_nan(
+                    device, group_name, dev_idx, result_after_agg
+                )
+
+                if hasattr(device, "fit"):
+                    device.fit(fl_mode=True)
+
+                result_after_train = device.validate()
+
+                reward = self._get_reward(
+                    result_before_agg,
+                    result_after_agg,
+                    result_after_train,
+                    failed=failed,
                 )
 
                 if reward.isnan():
@@ -290,36 +333,16 @@ class BaseFederatedEnv(BaseEnv):
                 )[1].mean()
                 for server in self.servers
             ]
-            local_results = device.validate()[0]
-            global_results = [
-                server.validate(data_module=device.data_module)[0]
-                for server in self.servers
-            ]
-
-            client_state["loss_local_recon"] = local_results["val/loss_recon"]
-            client_state["loss_global_recon"] = torch.tensor(
-                [res["val/loss_recon"] for res in global_results]
-            ).mean()
-
-            client_state["acc_local_classification"] = local_results["val/acc_machine"]
-            client_state["acc_global_classification"] = torch.tensor(
-                [res["val/acc_machine"] for res in global_results]
+            client_state["loss_local"] = device.validate()[0]["val/loss"]
+            client_state["loss_global"] = torch.tensor(
+                [server.validate()[0]["val/loss"] for server in self.servers]
             ).mean()
 
         elif isinstance(device, Server):
             # client_state["device_type"] = 1
             # Validation loss of clients
-            client_state["losses_recon"] = [
-                client.metrics[0]["val/loss_recon"]
-                if "val/loss_recon" in client.metrics[0]
-                else torch.tensor(0)
-                for client in self.clients
-            ]
-            client_state["acc_classification"] = [
-                client.metrics[0]["val/acc_machine"]
-                if "val/acc_machine" in client.metrics[0]
-                else torch.tensor(0)
-                for client in self.clients
+            client_state["losses"] = [
+                client.validation_loss_after_training for client in self.clients
             ]
             if normalize:
                 # Softmax of the validation losses
@@ -350,8 +373,6 @@ class BaseFederatedEnv(BaseEnv):
             client_state["batches"] = [
                 len(client.data_module.train_dataloader()) for client in self.clients
             ]
-
-        client_state["step"] = torch.tensor(self.current_step, dtype=torch.float32)
 
         if normalize:
             raise NotImplementedError

@@ -25,8 +25,6 @@ class GlobalLocalFederatedEnv(BaseFederatedEnv):
     ):
         super().__init__(**kwargs)
 
-        self.device_rewards = None
-
     def _reset(self, tensordict: TensorDict | None = None, **kwargs) -> TensorDict:
         # Reset the server and clients.
         return super()._reset(tensordict, **kwargs)
@@ -38,7 +36,6 @@ class GlobalLocalFederatedEnv(BaseFederatedEnv):
                 sources=[client.dW_value() for client in self.clients],
                 source_weights=action,
                 is_gradient_update=True,
-                normalize_weights=True,
                 remove_keys=[
                     "num_batches_tracked",
                     # "running_mean",
@@ -52,7 +49,6 @@ class GlobalLocalFederatedEnv(BaseFederatedEnv):
                 sources=[client.W_value() for client in self.clients],
                 source_weights=action,
                 is_gradient_update=False,
-                normalize_weights=True,
                 remove_keys=[
                     "num_batches_tracked",
                     # "running_mean",
@@ -62,6 +58,8 @@ class GlobalLocalFederatedEnv(BaseFederatedEnv):
             )
 
     def _client_agg(self, device: Client, action, global_update):
+        action = 0.5 * (action + 1.0)
+
         if self.use_gradients:
             device.aggregate(
                 target=device.W,
@@ -92,19 +90,14 @@ class GlobalLocalFederatedEnv(BaseFederatedEnv):
     def _device_aggregate(self, device: Device, action: TensorDict):
         if isinstance(device, Server):
             device.sync_W_to_active()
-            if self.current_validation == 0:
-                device.save_old_model()
-            else:
-                device.load_old_model()
+            self.global_model_old = device.save_old_model()
             self._server_agg(device, action)
             self.global_model = device.sync_W_to_active()
             self.global_update = device.get_model_update()
 
         elif isinstance(device, Client):
             action = action.to(device.model.device)
-            if self.current_validation == 0 and not self.use_gradients:
-                device.save_old_model()
-            else:
+            if self.use_gradients:
                 device.load_old_model()
             self._client_agg(device, action, self.global_update)
             device.sync_W_to_active()  # This might also cause problems
@@ -135,3 +128,23 @@ class GlobalLocalFederatedEnv(BaseFederatedEnv):
             failed = True
 
         return failed, result_after_agg
+
+    def _get_reward(
+        self,
+        result_before_agg: dict,
+        result_after_agg: dict,
+        result_after_train: dict,
+        failed: bool = False,
+    ):
+        reward = torch.tensor(-1 * result_after_agg[0]["val/loss"])
+        reward = torch.tensor(
+            (result_before_agg[0]["val/loss"] - result_after_agg[0]["val/loss"])
+            / (result_before_agg[0]["val/loss"] + 1e-5)
+        ).clamp(min=0, max=None)
+
+        if failed:
+            reward = torch.tensor(-1.0)
+
+        reward = reward.clamp(min=-1.0, max=1.0)
+
+        return reward

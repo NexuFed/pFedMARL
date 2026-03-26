@@ -35,6 +35,55 @@ def class_to_vector(x, value, label, conversion_dict):
     return x
 
 
+def round_robin_labels(
+    num_labels: int, labels_per_cluster: int, cluster_id: int
+) -> list[int]:
+    return [
+        (cluster_id * labels_per_cluster + i) % num_labels
+        for i in range(labels_per_cluster)
+    ]
+
+
+def create_cluster_skew(
+    num_clients: int,
+    num_labels: int,
+    num_clusters: int,
+    labels_per_cluster: int,
+    alpha_in: float = 5.0,
+    alpha_out: float = 0.0,
+    seed: int | None = None,
+) -> tuple[np.ndarray, dict[int, list[int]], np.ndarray]:
+    assert num_clients >= 1 and num_labels >= 2
+    assert 1 <= num_clusters <= num_clients
+    assert 1 <= labels_per_cluster <= num_labels
+    assert alpha_in > 0 and alpha_out >= 0
+
+    rng = np.random.default_rng(seed)
+
+    base = num_clients // num_clusters
+    rem = num_clients % num_clusters
+    sizes = [base + (1 if c < rem else 0) for c in range(num_clusters)]
+    client_to_cluster = np.empty(num_clients, dtype=int)
+    idx = 0
+    for cluster_idx, size in enumerate(sizes):
+        client_to_cluster[idx : idx + size] = cluster_idx
+        idx += size
+
+    cluster_to_labels: dict[int, list[int]] = {
+        cluster_idx: round_robin_labels(num_labels, labels_per_cluster, cluster_idx)
+        for cluster_idx in range(num_clusters)
+    }
+
+    proportions = np.zeros((num_clients, num_labels), dtype=float)
+    for client_idx in range(num_clients):
+        cluster_idx = client_to_cluster[client_idx]
+        concentration = np.full(num_labels, alpha_out, dtype=float)
+        concentration[cluster_to_labels[cluster_idx]] = alpha_in
+        proportions[client_idx] = rng.dirichlet(concentration)
+
+    return client_to_cluster, cluster_to_labels, proportions
+
+
 class MetaDataset(torch.utils.data.Dataset):
     def __init__(
         self,
@@ -42,6 +91,7 @@ class MetaDataset(torch.utils.data.Dataset):
         split_ratio: list[float] = [0.85, 0.1, 0.05],
         create_dataset: bool = False,
         train_split: bool = True,
+        label_names: list[str] | None = None,
         **kwargs,
     ):
         super().__init__()
@@ -49,6 +99,24 @@ class MetaDataset(torch.utils.data.Dataset):
         self.meta = meta
         self.create_dataset = create_dataset
         self.split_ratio = split_ratio
+        self.label_names = label_names if label_names is not None else meta.columns.tolist()
+        self.num_classes = {}
+        for label_name in self.label_names:
+            if label_name not in self.meta.columns:
+                raise ValueError(
+                    f"Label name '{label_name}' not found in meta data columns: {self.meta.columns.tolist()}"
+                )
+            column = self.meta[label_name].dropna()
+            if column.empty:
+                self.num_classes[label_name] = 0
+                continue
+
+            first_value = column.iloc[0]
+            if isinstance(first_value, (list, np.ndarray)):
+                self.num_classes[label_name] = len(first_value)
+            else:
+                self.num_classes[label_name] = len(column.unique())
+        self.wav_dataset_args = kwargs
 
         # Set category for training (train 85 %/ val 10% / test 5%) as int 0, 1, 2 and new column "split"
         if train_split:
@@ -59,7 +127,7 @@ class MetaDataset(torch.utils.data.Dataset):
             file_list = self.meta["file"].tolist()
             self.wav_dataset = WAVDataset(
                 wav_files=file_list,
-                **kwargs,
+                **self.wav_dataset_args,
             )
 
     def __len__(self):
@@ -103,6 +171,19 @@ class MetaDataset(torch.utils.data.Dataset):
         self.meta.loc[self.meta["split"] == TrainType.all.value, "split"] = (
             TrainType.train.value
         )
+
+    def update_meta(self, meta: pd.DataFrame):
+        self.meta = meta
+
+        if self.create_dataset:
+            file_list = self.meta["file"].tolist()
+            self.wav_dataset = WAVDataset(
+                wav_files=file_list,
+                **self.wav_dataset_args,
+            )
+
+    def get_sample(self, idx: int = 0):
+        return self.__getitem__(idx)
 
 
 class SuperDataset(MetaDataset):
@@ -208,17 +289,17 @@ class SuperDataset(MetaDataset):
                                 new_logits_vectors, lambda x, y: list(map(add, x, y))
                             )
 
-        super().__init__(meta=self.meta, **kwargs)
+        super().__init__(meta=self.meta, label_names=self.label_names, **kwargs)
 
     def get_single_dataset(self, idx):
         return self.meta_data_list[idx]
 
-    def _make_uneven(self, matrix, uneven_distribution):
+    def _make_uneven(self, matrix, alpha_in):
         # Adjust dataset_probability to be unevenly distributed across the splits
         for i in range(len(matrix)):
             for j in range(len(matrix[i])):
                 matrix[i][j] *= np.clip(
-                    1 + np.random.uniform(-uneven_distribution, uneven_distribution),
+                    0.5 + np.random.uniform(-alpha_in, alpha_in),
                     a_min=0,
                     a_max=None,
                 )
@@ -243,90 +324,58 @@ class SuperDataset(MetaDataset):
         num_splits: int,
         key: str | None = None,
         multiple_datasets: bool = False,
-        uneven_distribution: bool | float = False,
+        alpha_in: bool | float = False,
+        alpha_out: float = 0.0,
         cluster_skew: bool = True,
+        labels_per_cluster: int = 3,
+        num_clusters: int | None = None,
+        seed: int | None = None,
     ):
         """Divide the dataset into num_splits number of splits."""
+
+        if seed is not None:
+            np.random.seed(seed)
 
         dataset_names = self.meta["dataset"].unique()
 
         if multiple_datasets:
-            # Assign a probability of how much of each dataset should be in each split
-
-            if not uneven_distribution:
-                dataset_probability = np.ones((num_splits, len(dataset_names)))
-            elif isinstance(uneven_distribution, bool) and uneven_distribution:
-                # The sum of each row should be 1
-                dataset_probability = np.random.dirichlet(
-                    np.ones(num_splits), size=len(dataset_names)
-                )
-
-                # Transpose the matrix so that the rows are the splits
-                dataset_probability = dataset_probability.T
-            elif isinstance(uneven_distribution, float):
-                dataset_probability = np.ones((num_splits, len(dataset_names)))
-
-                dataset_probability = self._make_uneven(
-                    dataset_probability, uneven_distribution
-                )
-                dataset_probability = self._normalize_matrix(
-                    dataset_probability, axis=0
-                )
+            raise NotImplementedError(
+                "Multiple datasets not implemented yet. Use key to divide dataset."
+            )
         elif key is not None:
-            # Assign a probability of how much of each dataset should be in each split
             num_classes = len(self.meta[key].unique())
-            dataset_probability = np.ones((num_splits, num_classes))
 
             if cluster_skew:
-                labels_per_cluster = 2
-                dataset_probability = np.zeros((num_splits, num_classes))
-                cluster_group_1 = num_splits - num_classes // labels_per_cluster
-                dataset_probability[0:cluster_group_1][:, 0:labels_per_cluster] = 1
-
-                for i in range(num_classes // labels_per_cluster):
-                    dataset_probability[
-                        i + cluster_group_1,
-                        2 * i + labels_per_cluster : 2 * i
-                        + labels_per_cluster
-                        + labels_per_cluster,
-                    ] = 1
-
-            dataset_probability = self._make_uneven(
-                dataset_probability, uneven_distribution
-            )
+                num_clusters = (
+                    num_splits // 3 + 1 if num_clusters is None else num_clusters
+                )
+                _, _, dataset_probability = create_cluster_skew(
+                    num_clients=num_splits,
+                    num_labels=num_classes,
+                    num_clusters=num_clusters,
+                    labels_per_cluster=labels_per_cluster,
+                    alpha_in=alpha_in,
+                    alpha_out=alpha_out,
+                    seed=seed,
+                )
+            else:
+                num_clusters = 1
+                labels_per_cluster = num_classes
+                _, _, dataset_probability = create_cluster_skew(
+                    num_clients=num_splits,
+                    num_labels=num_classes,
+                    num_clusters=num_clusters,
+                    labels_per_cluster=labels_per_cluster,
+                    alpha_in=alpha_in,
+                    alpha_out=alpha_out,
+                    seed=seed,
+                )
 
             dataset_probability = self._normalize_matrix(dataset_probability, axis=0)
         else:
-            # Assign each split to a single dataset. Splits are distributed evenly across the datasets size
-
-            # Get amount of data for each dataset
-            dataset_sizes = [
-                len(self.meta.loc[self.meta["dataset"] == ds]) for ds in dataset_names
-            ]
-
-            # Assign which split should be assigned to which dataset based on the dataset sizes
-            dataset_probability = np.zeros((num_splits, len(dataset_names)))
-
-            # How many splits per column in the dataset_probability matrix should have a 1
-            dataset_assignments = np.random.multinomial(
-                num_splits, pvals=dataset_sizes / np.sum(dataset_sizes)
+            raise NotImplementedError(
+                "Either multiple_datasets=True or key must be provided to divide the dataset."
             )
-
-            for i in range(len(dataset_assignments)):
-                for j in range(dataset_assignments[i]):
-                    dataset_probability[j][i] = 1
-
-            if uneven_distribution:
-                if isinstance(uneven_distribution, bool):
-                    raise ValueError(
-                        "Need to specify the uneven distribution factor e.g. 0.1"
-                    )
-
-                dataset_probability = self._make_uneven(
-                    dataset_probability, uneven_distribution
-                )
-
-            dataset_probability = self._normalize_matrix(dataset_probability, axis=0)
 
         # Shuffle
         if not cluster_skew:
@@ -365,6 +414,8 @@ class SuperDataset(MetaDataset):
             create_dataset=self.create_dataset,
             split_ratio=self.split_ratio,
             train_split=train_split,
+            label_names=self.label_names,
+            **self.wav_dataset_args,
         )
 
     def get_subset(

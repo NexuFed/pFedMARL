@@ -47,6 +47,25 @@ def run_env(
     )
 
 
+@app.command(
+    name="rl",
+    help="Train the RL-controlled environment using the configuration file",
+)
+def run_rl(
+    config_path: Annotated[
+        Path, typer.Argument(help="Path to the configuration yaml file")
+    ],
+    override: Annotated[
+        Optional[list[str]],
+        typer.Option(help="Nested field overrides (key.path=value)"),
+    ] = None,
+):
+    env_train(
+        config_path=config_path,
+        override=override,
+    )
+
+
 # %% Define main
 if __name__ == "__main__":
     import multiprocessing

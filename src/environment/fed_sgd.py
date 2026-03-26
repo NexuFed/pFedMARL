@@ -29,7 +29,7 @@ class FedSGDEnv(BaseFederatedEnv):
         if gradient:
             device.aggregate(
                 target=device.W,
-                sources=[client.dW for client in self.clients],
+                sources=[client.dW_value() for client in self.clients],
                 source_weights=action,
                 is_gradient_update=True,
                 remove_keys=[
@@ -42,7 +42,7 @@ class FedSGDEnv(BaseFederatedEnv):
         else:
             device.aggregate(
                 target=device.W,
-                sources=[client.W for client in self.clients],
+                sources=[client.W_value() for client in self.clients],
                 source_weights=action,
                 is_gradient_update=False,
                 remove_keys=[
@@ -98,6 +98,5 @@ class FedSGDEnv(BaseFederatedEnv):
         elif isinstance(device, Client):
             action = action.to(device.model.device)
             device.load_old_model()
-            # device.load_model(self.global_update_old)
             self._client_agg(device, action, self.global_update)
             device.sync_W_to_active()  # This might also cause problems

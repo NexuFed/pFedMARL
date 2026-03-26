@@ -168,6 +168,7 @@ class Device:
             model_checkpoint_path=self.model_checkpoint_path,
             extra_callbacks=extra_callbacks,
             extra_plugins=extra_plugins,
+            has_logger=bool(self.logger_list),
         )
 
         return self.callbacks, self.plugins

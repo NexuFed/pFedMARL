@@ -96,6 +96,7 @@ def env_train(
         **config.rl.callback_config.model_dump(),
         model_checkpoint_path=model_checkpoint_path,
         extra_callbacks=extra_callbacks,
+        has_logger=bool(logger_list),
     )
     trainer = init_trainer(
         callbacks,

@@ -8,6 +8,7 @@ import torch
 
 from federated_learning.device import Device
 from config.fl_model import AdversaryType
+from models.base.feature.identity_feature import AdditiveNoise
 
 
 class Client(Device):
@@ -46,6 +47,11 @@ class Client(Device):
         self.adversary_strength = adversary_strength
         self.adversary_type = adversary_type
         self.tags["adversarial"] = adversary_type.name
+
+        if self.adversary_type == AdversaryType.FEATURE_NOISE:
+            self.model.feature_post_processor = AdditiveNoise(
+                noise_level=adversary_strength
+            )
 
     def apply_param_noise(self, params: dict[str, torch.Tensor]):
         if self.adversary_type == AdversaryType.WEIGHT_UPDATE:

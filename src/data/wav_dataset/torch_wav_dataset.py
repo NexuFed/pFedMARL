@@ -1,9 +1,10 @@
 import logging
 import math
 import random
-from typing import Callable, List, Optional, Sequence, Tuple, Union
+from typing import Callable, List, NamedTuple, Optional, Sequence, Tuple, Union
 
 import numpy as np
+import soundfile as sf
 import torch
 import torch.nn as nn
 import torchaudio  # type: ignore
@@ -26,6 +27,54 @@ class Mean(nn.Module):
 
     def forward(self, input):
         return torch.mean(input, dim=self.dim, keepdim=self.keepdim)
+
+
+class AudioInfo(NamedTuple):
+    num_frames: int
+    sample_rate: int
+
+
+def load_audio(
+    uri: str,
+    frame_offset: int = 0,
+    num_frames: int = -1,
+) -> Tuple[Tensor, int]:
+    try:
+        return torchaudio.load(
+            uri=uri,
+            frame_offset=frame_offset,
+            num_frames=num_frames,
+        )
+    except Exception as exc:
+        logger.debug(
+            "torchaudio.load failed for %s, falling back to soundfile", uri,
+            exc_info=exc,
+        )
+
+    start = max(frame_offset, 0)
+    stop = None if num_frames < 0 else start + num_frames
+    waveform, sample_rate = sf.read(
+        uri,
+        start=start,
+        stop=stop,
+        dtype="float32",
+        always_2d=True,
+    )
+    return torch.from_numpy(waveform.T.copy()), sample_rate
+
+
+def get_audio_info(uri: str) -> AudioInfo:
+    try:
+        info = torchaudio.info(uri)
+        return AudioInfo(num_frames=info.num_frames, sample_rate=info.sample_rate)
+    except Exception as exc:
+        logger.debug(
+            "torchaudio.info failed for %s, falling back to soundfile", uri,
+            exc_info=exc,
+        )
+
+    info = sf.info(uri)
+    return AudioInfo(num_frames=info.frames, sample_rate=info.samplerate)
 
 
 class WAVDataset(Dataset):
@@ -56,7 +105,7 @@ class WAVDataset(Dataset):
 
         # Get sample rate from the first file
         if self.wavs[0].endswith(".wav"):
-            waveform, sample_rate = torchaudio.load(self.wavs[0])
+            waveform, sample_rate = load_audio(self.wavs[0])
         elif self.wavs[0].endswith(".npy"):
             waveform = torch.from_numpy(np.load(self.wavs[0]))
             sample_rate = 16000
@@ -108,7 +157,7 @@ class WAVDataset(Dataset):
     # we only load what we need.
     def optimized_random_crop(self, idx: int) -> Tuple[Tensor, int]:
         # Get length/audio info
-        info = torchaudio.info(self.wavs[idx])
+        info = get_audio_info(self.wavs[idx])
         length = info.num_frames
         sample_rate = info.sample_rate
 
@@ -127,7 +176,7 @@ class WAVDataset(Dataset):
         frame_offset = random.randint(0, max(length - crop_size, 0))
 
         # Load the samples
-        waveform, sample_rate = torchaudio.load(
+        waveform, sample_rate = load_audio(
             uri=self.wavs[idx], frame_offset=frame_offset, num_frames=crop_size
         )
 
@@ -146,12 +195,12 @@ class WAVDataset(Dataset):
     def optimized_sequential_crop(self, idx: int) -> Tuple[Tensor, int]:
         # Get length/audio info
         filename, start, end = self.data[idx]
-        info = torchaudio.info(filename)
+        info = get_audio_info(filename)
         length = info.num_frames
         sample_rate = info.sample_rate
 
         # Load the samples
-        waveform, sample_rate = torchaudio.load(
+        waveform, sample_rate = load_audio(
             uri=filename, frame_offset=start, num_frames=end - start
         )
 
@@ -166,7 +215,7 @@ class WAVDataset(Dataset):
         return waveform, sample_rate
 
     def get_audio(self, idx: int) -> Tuple[Tensor, int]:
-        audio, sr = torchaudio.load(uri=self.wavs[idx])
+        audio, sr = load_audio(uri=self.wavs[idx])
         # Pad with zeroes if the length is too short
         if len(audio[0]) < self.target_length * sr:
             audio = torch.nn.functional.pad(

@@ -5,8 +5,6 @@ import lightning as L
 import torch
 from torch.utils.data import DataLoader, random_split
 
-from data.dali_loader.dali_wav_loader import DaliAudioPipeline
-
 logger = logging.getLogger(__name__)
 
 
@@ -133,7 +131,12 @@ class SuperDataModule(L.LightningDataModule):
             assert ValueError("label_names not set")
 
         if sample_file_path.endswith(".wav"):
-            pipeline_class = DaliAudioPipeline
+            if self.use_dali:
+                from data.dali_loader.dali_wav_loader import DaliAudioPipeline
+
+                pipeline_class = DaliAudioPipeline
+            else:
+                pipeline_class = None
         else:
             logger.error(f"Unknown file format: {sample_file_path}")
             return None

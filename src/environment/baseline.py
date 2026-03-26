@@ -22,11 +22,22 @@ class BaselineEnv(BaseFederatedEnv):
     def __init__(self, **kwargs):
         super().__init__(**kwargs)
 
+    def _server_agg(self, device: Server, action: torch.Tensor, gradient: bool = False):
+        pass
+
+    def _client_agg(
+        self,
+        device: Client,
+        action: torch.Tensor,
+        global_update: dict[str, torch.Tensor],
+    ):
+        device.W = device.load_model(global_update)
+
     def _device_aggregate(self, device: Device, action: TensorDict):
         if isinstance(device, Server):
             self.global_model = device.get_model(
                 remove_keys=[
-                    # "num_batches_tracked",
+                    "num_batches_tracked",
                     # "running_mean",
                     # "running_var",
                     "feature_extractor",
@@ -35,33 +46,48 @@ class BaselineEnv(BaseFederatedEnv):
             self.global_update = device.get_model_update()
 
         elif isinstance(device, Client):
+            action = action.to(device.model.device)
             device.save_old_model()
             device.load_model(self.global_model)
-            device.get_model_update()
+            device.sync_W_to_active()  # This might also cause problems
 
     def _step(self, tensordict: TensorDict) -> TensorDict:
         step_td = TensorDict()
 
+        self.layer_keys = (
+            [k for k, p in self.servers[0].model.named_parameters() if p.requires_grad]
+            if self.layer_keys is None
+            else self.layer_keys
+        )
+
         for group_name, group in self.devices.items():
+            actions = (
+                tensordict[group_name]["action"]
+                if group_name in self.group_map
+                else torch.ones(len(group))
+            )
             rewards = []
             failed = False
 
             # Collect state before (model, loss)
             for dev_idx, device in enumerate(group):
-                result_before_agg = device.metrics
+                action = actions[dev_idx]
 
-                self._device_aggregate(device, 0)
+                if action.isnan().any():
+                    logger.warning(f"Action is NaN for {group_name} {dev_idx}")
+                    print(tensordict[group_name]["observation"])
+
+                result_before_agg = device.validate()
+
+                self._device_aggregate(device, action)
 
                 result_after_agg = device.validate()
-
-                if isinstance(device, Server):
-                    result_after_train = device.fit(fl_mode=True)
-                elif isinstance(device, Client):
-                    device.model.set_global_step(self.servers[0].model)
 
                 failed, result_after_agg = self._check_nan(
                     device, group_name, dev_idx, result_after_agg
                 )
+
+                result_after_train = device.validate()
 
                 reward = self._get_reward(
                     result_before_agg,
@@ -88,7 +114,7 @@ class BaselineEnv(BaseFederatedEnv):
             )
 
         # Get new state
-        self.state = self._get_state(set_global_steps=False)
+        self.state = self._get_state()
 
         step_td.update(self.state)
 

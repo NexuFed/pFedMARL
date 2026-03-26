@@ -4,6 +4,7 @@ import logging
 import os
 import tempfile
 from pathlib import Path
+from typing import Any
 
 import lightning as L
 import numpy as np
@@ -11,7 +12,6 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from algorithms.base_algorithm_addon import BaseAddonAlgorithm
 from config.addons_model import AddonsModel
 from models.ae.ae_layer import AEClassificationHead
 from models.base.feature.identity_feature import Identity
@@ -35,7 +35,7 @@ class BaseModel(L.LightningModule):
         log_projector: bool = False,
         classifiers: dict = None,
         feature_extractor_config: dict = None,
-        addon_algorithms: list[BaseAddonAlgorithm] = [],
+        addon_algorithms: list[dict[str, Any]] | None = None,
         label_names: list[str] | None = None,
         reduce_test_samples: bool = False,
         use_preprocessing: bool = False,
@@ -96,6 +96,7 @@ class BaseModel(L.LightningModule):
             for classifier in self.classifiers:
                 self.latent_labels[classifier["label_name"]] = np.array([])
 
+        addon_algorithms = addon_algorithms or []
         self.addon_algorithms = [
             algorithm.get_class_object()(**algorithm.model_dump())
             for algorithm in AddonsModel(**addon_algorithms).algorithms
