@@ -133,6 +133,14 @@ dmypy.json
 .logs
 .cache
 .config
+!.config/
+.config/*
+!.config/fl_paper/
+.config/fl_paper/*
+!.config/fl_paper/006/
+!.config/fl_paper/012/
+!.config/fl_paper/006/*.yaml
+!.config/fl_paper/012/*.yaml
 .experiments*
 core
 .devcontainer/hostname.env
