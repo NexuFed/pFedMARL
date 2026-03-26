@@ -22,22 +22,49 @@
             "name": "Create example config",
             "type": "debugpy",
             "request": "launch",
-            "program": "src/main.py",
+            "program": "${workspaceFolder}/src/main.py",
+            "cwd": "${workspaceFolder}",
             "console": "integratedTerminal",
             "args": [
                 "create-config",
             ]
         },
         {
-            "name": "Train with example config",
+            "name": "Run RL Experiment",
             "type": "debugpy",
             "request": "launch",
-            "program": "src/main.py",
+            "program": "${workspaceFolder}/src/main.py",
+            "cwd": "${workspaceFolder}",
             "console": "integratedTerminal",
             "args": [
-                "train",
-                ".config/example_config.yaml",
+                "rl",
+                "${input:experimentConfigFile}",
             ]
-        },
+        }
+    ],
+    "inputs": [
+        {
+            "id": "experimentConfigFile",
+            "type": "pickString",
+            "description": "Choose the experiment config YAML",
+            "default": ".config/paper_experiments/run_100/103_cs_td3.yaml",
+            "options": [
+                ".config/paper_experiments/run_100/101_qs_td3.yaml",
+                ".config/paper_experiments/run_100/102_ls_td3.yaml",
+                ".config/paper_experiments/run_100/103_cs_td3.yaml",
+                ".config/paper_experiments/run_101/101_qs_baseline.yaml",
+                ".config/paper_experiments/run_101/101_qs_global_uneven.yaml",
+                ".config/paper_experiments/run_101/101_qs_local_uneven.yaml",
+                ".config/paper_experiments/run_102/102_ls_baseline.yaml",
+                ".config/paper_experiments/run_102/102_ls_global_uneven.yaml",
+                ".config/paper_experiments/run_102/102_ls_local_uneven.yaml",
+                ".config/paper_experiments/run_103/103_cs_baseline.yaml",
+                ".config/paper_experiments/run_103/103_cs_global_uneven.yaml",
+                ".config/paper_experiments/run_103/103_cs_local_uneven.yaml",
+                ".config/paper/2025_icassp/14_qs_tinyast_w.yaml",
+                ".config/paper/2025_icassp/14_ls_tinyast_w.yaml",
+                ".config/paper/2025_icassp/14_cs_tinyast_w.yaml"
+            ]
+        }
     ]
 }

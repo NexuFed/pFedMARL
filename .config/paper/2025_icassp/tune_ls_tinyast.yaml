@@ -169,7 +169,7 @@ data:
       #   sections:
       #   - 0
       #   year: 2025
-      root_dir: /mnt/data/DCASET2
+      root_dir: /mnt/prisma/data/DCASET2
       task: T2
       train: true
     split_type: fit
@@ -333,7 +333,7 @@ data:
       #   sections:
       #   - 0
       #   year: 2025
-      root_dir: /mnt/data/DCASET2
+      root_dir: /mnt/prisma/data/DCASET2
       task: T2
       train: false
     split_type: test
@@ -343,7 +343,7 @@ data:
     file_key: file
     output_format: tensordict
     overwrite: true
-    save_dir: /mnt/data/PreProcessed
+    save_dir: /mnt/prisma/data/PreProcessed
     skip: false
     use_preprocessing: false
   super_dataset:

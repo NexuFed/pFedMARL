@@ -50,7 +50,7 @@ data:
         sections:
         - 0
         year: 2023
-      root_dir: /mnt/data/DCASE2024
+      root_dir: /mnt/prisma/data/DCASET2
       task: T2
       train: true
     split_type: fit
@@ -93,12 +93,12 @@ data:
         sections:
         - 0
         year: 2023
-      root_dir: /mnt/data/DCASE2024
+      root_dir: /mnt/prisma/data/DCASET2
       task: T2
       train: false
     split_type: test
   preprocessor:
-    save_dir: /mnt/data/PreProcessed
+    save_dir: /mnt/prisma/data/PreProcessed
     use_preprocessing: false
   super_dataset:
     create_dataset: false

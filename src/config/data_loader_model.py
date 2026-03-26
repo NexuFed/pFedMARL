@@ -12,7 +12,7 @@ def get_mount_folder(folder: Path) -> Path:
     return folder
 
 
-DATA_FOLDER = get_mount_folder(Path("/mnt/data")) / Path("data")
+DATA_FOLDER = get_mount_folder(Path("/mnt/prisma/data")) / Path("data")
 LOG_FOLDER = get_mount_folder(Path(__file__).parents[2]) / Path(".logs")
 
 

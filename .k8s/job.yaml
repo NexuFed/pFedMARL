@@ -65,7 +65,7 @@ spec:
           - name: shared-mem
             mountPath: /dev/shm
           - name: local-storage
-            mountPath: /mnt/data
+            mountPath: /mnt/prisma/data
 
       
       affinity:
