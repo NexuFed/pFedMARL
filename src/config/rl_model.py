@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, ConfigDict, model_validator
 
 from config.logger_model import LOG_FOLDER, LoggerModel
 from config.trainer_model import CallbackModel, TrainerModel
@@ -12,6 +12,8 @@ class EnvironmentModel(BaseModel):
     max_clients: int | None = None
     batch_size: int | None = None
     device: str = "cpu"
+    fast: bool = True
+    verbose: bool = False
     max_global_steps: int | None = 0
     norm_obs_reward: bool = False
     ditto_manual: bool = True
@@ -23,6 +25,8 @@ class EnvironmentModel(BaseModel):
 
 
 class AgentModel(BaseModel):
+    model_config = ConfigDict(populate_by_name=True)
+
     # Policy Network
     share_parameters_policy: bool = False
     centralized_policy: bool = False
@@ -44,6 +48,14 @@ class AgentModel(BaseModel):
     activation_class_critic: str = "torch.nn.ELU"
     dropout_policy: float = 0.0
     dropout_critic: float = 0.0
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_fields(cls, data):
+        if isinstance(data, dict) and "centralised_critic" in data:
+            data = data.copy()
+            data["centralized_critic"] = data.pop("centralised_critic")
+        return data
 
 
 class DDPGLossModel(BaseModel):
@@ -127,3 +139,20 @@ class ReinforcementLearningModel(BaseModel):
         reload_dataloaders_every_n_epochs=1,
     )
     callback_config: CallbackModel = CallbackModel(save_model=False)
+
+    @model_validator(mode="after")
+    def normalize_loss_config(self):
+        loss_config = self.algorithm_config.loss_config
+
+        if self.algorithm_name == "td3" and not isinstance(loss_config, TD3LossModel):
+            self.algorithm_config.loss_config = TD3LossModel(
+                **loss_config.model_dump()
+            )
+        elif self.algorithm_name == "maddpg" and not isinstance(
+            loss_config, DDPGLossModel
+        ):
+            self.algorithm_config.loss_config = DDPGLossModel(
+                **loss_config.model_dump()
+            )
+
+        return self

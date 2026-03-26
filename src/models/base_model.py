@@ -378,7 +378,7 @@ class BaseModel(L.LightningModule):
                 on_step=False,
                 on_epoch=True,
                 prog_bar=False,
-                logger=True,
+                logger=self.enable_logging,
                 batch_size=self.batch_size,
                 sync_dist=True,
                 add_dataloader_idx=False,
@@ -390,7 +390,7 @@ class BaseModel(L.LightningModule):
                 on_step=False,
                 on_epoch=True,
                 prog_bar=False,
-                logger=True,
+                logger=self.enable_logging,
                 batch_size=self.batch_size,
                 sync_dist=True,
                 add_dataloader_idx=False,
@@ -402,7 +402,7 @@ class BaseModel(L.LightningModule):
             on_step=True if log_type == "train" else False,
             on_epoch=True,
             prog_bar=True,
-            logger=True,
+            logger=self.enable_logging,
             batch_size=self.batch_size,
             sync_dist=True,
             add_dataloader_idx=True if log_type == "test" else False,
@@ -415,7 +415,7 @@ class BaseModel(L.LightningModule):
                 on_step=False,
                 on_epoch=True,
                 prog_bar=False if log_type == "train" else True,
-                logger=True,
+                logger=self.enable_logging,
                 batch_size=self.batch_size,
                 sync_dist=True,
             )
@@ -432,7 +432,7 @@ class BaseModel(L.LightningModule):
                 on_step=False,
                 on_epoch=True,
                 prog_bar=False,
-                logger=True,
+                logger=self.enable_logging,
                 batch_size=self.batch_size,
                 sync_dist=True,
             )
@@ -445,7 +445,7 @@ class BaseModel(L.LightningModule):
                     on_step=False,
                     on_epoch=True,
                     prog_bar=False if log_type == "train" else True,
-                    logger=True,
+                    logger=self.enable_logging,
                     batch_size=self.batch_size,
                     sync_dist=True,
                 )
@@ -498,13 +498,7 @@ class BaseModel(L.LightningModule):
 
     def validation_step(self, batch, batch_idx):
         x, y = batch
-
-        x, y = self.augment_forward(x, y, self.use_preprocessing)
-
-        x_vec, y_vec = self.feature_forward(x, y, shuffle=True)
-
-        if not self.use_preprocessing:
-            x_vec, y_vec = self.augment_forward(x_vec, y_vec, feature=True)
+        x_vec, y_vec = self.feature_forward(x, y, shuffle=False)
 
         x_vec, z, mask, preds = self.forward(x_vec, y_vec)
         x_hat = preds[0]
@@ -546,7 +540,7 @@ class BaseModel(L.LightningModule):
 
         x, y = batch
 
-        x_vec, y_vec = self.feature_forward(x, y, shuffle=True)
+        x_vec, y_vec = self.feature_forward(x, y, shuffle=False)
 
         x_vec, z, mask, preds = self.forward(x_vec, y_vec)
         x_hat = preds[0]
@@ -708,20 +702,22 @@ class BaseModel(L.LightningModule):
         x, y = batch
 
         x_vec, y_vec = self.feature_forward(x, y, shuffle=False)
-        x_vec, z, preds = self.forward(x_vec, y_vec)
+        x_vec, z, mask, preds = self.forward(x_vec, y_vec)
 
         first_dim = 1 if y[0].ndim == 1 else x.size(0)
 
         new_shape = first_dim, -1, *list(x_vec.shape[1:])
         x_vec = x_vec.reshape(new_shape)
         z = z.view(first_dim, -1, z.size(-1)).cpu()  # .numpy()
+        if mask is not None:
+            mask = mask.view(new_shape).cpu()
         preds[0] = preds[0].view(new_shape).cpu()
         preds[1:] = [
             pred.view(first_dim, -1, pred.size(-1)).cpu() for pred in preds[1:]
         ]
         y_vec = [y.view(first_dim, -1).cpu() for y in y_vec]
 
-        return (x_vec, z, None, preds), y_vec
+        return (x_vec, z, mask, preds), y_vec
 
     def configure_optimizers(self):
         raise NotImplementedError

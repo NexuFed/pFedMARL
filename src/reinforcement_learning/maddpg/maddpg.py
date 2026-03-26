@@ -43,10 +43,7 @@ class MADDPGModule(DRLModule):
         )
 
         # Initialize the replay buffers
-        self.replay_buffers = {
-            group_name: make_replay_buffers(self.env, **buffer_config)
-            for group_name in self.env.group_map.keys()
-        }
+        self.replay_buffers = make_replay_buffers(self.env, **buffer_config)
 
     def _step(self, group_data, group):
         losses = {}

@@ -138,7 +138,7 @@ def make_replay_buffers(
 
         replay_buffers[group] = replay_buffer
 
-    return replay_buffer
+    return replay_buffers
 
 
 def make_collector(

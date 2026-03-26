@@ -49,12 +49,14 @@ class BaseEnv(EnvBase):
         max_clients: int | None = None,
         max_servers: int = 1,
         max_global_steps: int = 0,
+        fast: bool | None = None,
+        verbose: bool | None = None,
         validations_per_round: int = 0,
         test_period: int = 1,
         **kwargs,
     ):
         super().__init__(device=device, batch_size=batch_size)
-        if config is None and config_path is None:
+        if config is None and config_path is not None:
             config = parse_config(config_path)
         elif config is None and config_path is None:
             raise ValueError("Either config or config_path must be provided.")
@@ -109,6 +111,11 @@ class BaseEnv(EnvBase):
 
         self.max_global_steps = max_global_steps
         self.use_gradients = config.fl.use_gradients
+        device_kwargs = config.device.model_dump()
+        if fast is not None:
+            device_kwargs["fast"] = fast
+        if verbose is not None:
+            device_kwargs["verbose"] = verbose
 
         self.servers = [
             Server(
@@ -119,14 +126,14 @@ class BaseEnv(EnvBase):
                     "num_clients": config.fl.num_clients,
                     "dataset": "all",
                 },
-                # fast=fast,
-                # verbose=verbose,
-                **config.device.model_dump(),
+                **device_kwargs,
             )
             for _ in range(max_servers)
         ]
 
-        parent_id = self.servers[0].get_logger(logger_type="mlflow").run_id
+        parent_id = getattr(
+            self.servers[0].get_logger(logger_type="mlflow"), "run_id", None
+        )
         parent_id = parent_id if isinstance(parent_id, str) else None
 
         ddp_settings = {
@@ -163,9 +170,7 @@ class BaseEnv(EnvBase):
                     "type": "client",
                     "client_id": i,
                 },
-                # fast=fast,
-                # verbose=verbose,
-                **config.device.model_dump(),
+                **device_kwargs,
             )
             for i in range(num_clients)
         ][:max_clients]
@@ -182,10 +187,18 @@ class BaseEnv(EnvBase):
                 logger.info(
                     f"Adversarial client {client.client_id} initialized with {config.fl.adversarial.adversary_type.name} and strength {client.adversary_strength}."
                 )
-                client.get_logger(logger_type="tensorboard").experiment.add_text(
-                    "adversarial",
-                    f"Adversarial client {client.client_id} with {config.fl.adversarial.adversary_type.name} and strength {client.adversary_strength}.",
-                )
+                tb_logger = client.get_logger(logger_type="tensorboard")
+                if hasattr(tb_logger, "experiment") and hasattr(
+                    tb_logger.experiment, "add_text"
+                ):
+                    tb_logger.experiment.add_text(
+                        "adversarial",
+                        (
+                            f"Adversarial client {client.client_id} with "
+                            f"{config.fl.adversarial.adversary_type.name} and "
+                            f"strength {client.adversary_strength}."
+                        ),
+                    )
 
         # Initialize the server and clients data loaders
         for client in self.clients:

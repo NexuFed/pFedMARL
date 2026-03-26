@@ -1,6 +1,6 @@
 from pathlib import Path
 
-from pydantic import BaseModel
+from pydantic import BaseModel, model_validator
 
 from config.data_loader_model import LOG_FOLDER
 
@@ -30,3 +30,11 @@ class LoggerModel(BaseModel):
 
     dvc_use: bool = False
     dvc_dir: Path = LOG_FOLDER / Path("dvc")
+
+    @model_validator(mode="before")
+    @classmethod
+    def normalize_legacy_fields(cls, data):
+        if isinstance(data, dict) and "logger_name" in data:
+            data = data.copy()
+            data["experiment_name"] = data.pop("logger_name")
+        return data
